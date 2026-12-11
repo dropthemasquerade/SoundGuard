@@ -189,7 +189,15 @@ final class SettingsStore {
         speechLogEnabled = defaults.object(forKey: Keys.speechLog) as? Bool ?? false
         speechBackendEnabled = defaults.object(forKey: Keys.speechBackend) as? Bool ?? true
         let storedURL = defaults.string(forKey: Keys.speechBackendURL) ?? ""
-        speechBackendURL = storedURL.isEmpty ? SoundGuardSecrets.bundledBackendURL : storedURL
+        // Heal truncated values like "https:" left by an unescaped //.xcconfig URL (t382u).
+        if storedURL.isEmpty || !SoundGuardSecrets.isValidBackendURL(storedURL) {
+            speechBackendURL = SoundGuardSecrets.bundledBackendURL
+            if !storedURL.isEmpty {
+                defaults.set(speechBackendURL, forKey: Keys.speechBackendURL)
+            }
+        } else {
+            speechBackendURL = storedURL
+        }
         let keychainToken = SoundGuardKeychain.get(SoundGuardKeychain.Account.apiToken)
         if !keychainToken.isEmpty {
             speechBackendToken = keychainToken

@@ -15,10 +15,32 @@ enum SoundGuardSecrets {
         return trimmed
     }
 
+    /// Returns true when `text` parses as an http(s) URL with a usable host.
+    /// Rejects truncated xcconfig values like `"https:"` (caused by `//` comments).
+    static func isValidBackendURL(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host,
+              !host.isEmpty else {
+            return false
+        }
+        return host == "localhost" || host.contains(".")
+    }
+
+    /// Sanitizes a candidate URL; falls back to `defaultBackendURL` when invalid.
+    static func sanitizeBackendURL(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isValidBackendURL(trimmed) { return trimmed }
+        return defaultBackendURL
+    }
+
     /// Bundled default backend URL, falling back to the production gateway.
+    /// Also rejects truncated `"https:"` values left by an unescaped //.xcconfig URL.
     static var bundledBackendURL: String {
-        let value = info("SGBackendURL")
-        return value.isEmpty ? defaultBackendURL : value
+        sanitizeBackendURL(info("SGBackendURL"))
     }
 
     static var bundledAPIToken: String { info("SGAPIToken") }

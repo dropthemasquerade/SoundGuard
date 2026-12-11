@@ -6,8 +6,9 @@ This folder wires SoundGuard to `https://admin.huangliji.tech/v1/hlj/client/soun
 
 1. Copy `Config/Secrets.xcconfig.example` → `Config/Secrets.xcconfig`
 2. Fill in `SG_API_TOKEN` and `SG_SIGNING_SECRET` (match server `soundguard.api_token` / `soundguard.signing_secret`)
-3. Run `python3 scripts/generate_xcodeproj.py` (or just open Xcode; the example is already the base config until the real file exists)
-4. Build & run. Token/secret also live in the iOS Keychain after first launch; Settings → SPEECH LOG → BACKEND ANALYZE can override them.
+3. Keep the backend URL as `SG_BACKEND_URL = https:/$()/admin.huangliji.tech/v1/hlj/client` — in `.xcconfig`, `//` starts a comment, so a plain `https://...` is truncated to `https:`. The empty `$()` breaks the comment token.
+4. Run `python3 scripts/generate_xcodeproj.py` (or just open Xcode; the example is already the base config until the real file exists)
+5. Build & run. Token/secret also live in the iOS Keychain after first launch; Settings → SPEECH LOG → BACKEND ANALYZE can override them. If an older build saved `https:` as the URL, relaunch once — SettingsStore auto-heals invalid hosts.
 
 ## Capabilities
 

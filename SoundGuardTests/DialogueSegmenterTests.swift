@@ -87,6 +87,7 @@ final class DialogueSegmenterTests: XCTestCase {
         store.append(entry("second"))
         XCTAssertEqual(store.load().map(\.locale), ["second", "first"])
         XCTAssertEqual(store.pendingUploads().count, 2)
+        store.flush()
         let log = try String(contentsOf: directory.appendingPathComponent("dialogue.log"), encoding: .utf8)
         XCTAssertTrue(log.contains("SPEAKER 1  0.0-0.4s  first"))
         for index in 0..<SpeechLogStore.maxEntries {

@@ -12,6 +12,9 @@ struct SoundGuardApp: App {
             RootView()
                 .environment(model)
                 .preferredColorScheme(.dark)
+                .task {
+                    await model.bootstrap()
+                }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         model.coordinator.handleSceneActive()

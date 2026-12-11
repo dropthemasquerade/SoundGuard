@@ -32,6 +32,9 @@ final class AppModel {
     private var recordURL: URL?
     private var capturedDisposableURL: URL?
 
+    private(set) var isReady = false
+    private var bootstrapTask: Task<Void, Never>?
+
     init(container: ModelContainer = PersistenceStack.makeContainer()) {
         self.container = container
         let events = EventStore(container: container)
@@ -48,9 +51,25 @@ final class AppModel {
         vision.onAlarm = { [weak coordinator] name, confidence, proof in
             coordinator?.reportVisualDetection(name: name, confidence: confidence, proof: proof)
         }
-        vision.load()
-        refresh()
-        coordinator.prepare()
+        // Heavy work (SwiftData fetch, template rebuild, speech/cloud I/O, permission prompts)
+        // runs in bootstrap() after the first frame so launch is not blocked.
+    }
+
+    /// Loads libraries and restores alarm state off the first-paint critical path.
+    func bootstrap() async {
+        if isReady { return }
+        if let bootstrapTask {
+            await bootstrapTask.value
+            return
+        }
+        let task = Task { @MainActor in
+            self.vision.load()
+            self.refresh()
+            await self.coordinator.prepareAsync()
+            self.isReady = true
+        }
+        bootstrapTask = task
+        await task.value
     }
 
     var activeSound: ReferenceSound? {

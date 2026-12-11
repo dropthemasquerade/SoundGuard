@@ -191,9 +191,10 @@ final class SettingsStore {
         let storedURL = defaults.string(forKey: Keys.speechBackendURL) ?? ""
         // Heal truncated values like "https:" left by an unescaped //.xcconfig URL (t382u).
         if storedURL.isEmpty || !SoundGuardSecrets.isValidBackendURL(storedURL) {
-            speechBackendURL = SoundGuardSecrets.bundledBackendURL
+            let healed = SoundGuardSecrets.bundledBackendURL
+            speechBackendURL = healed
             if !storedURL.isEmpty {
-                defaults.set(speechBackendURL, forKey: Keys.speechBackendURL)
+                defaults.set(healed, forKey: Keys.speechBackendURL)
             }
         } else {
             speechBackendURL = storedURL

@@ -87,6 +87,10 @@ final class SettingsStore {
     var speechAlertTargets: String {
         didSet { defaults.set(speechAlertTargets, forKey: Keys.speechTargets) }
     }
+    /// Optional place tag for uploads. Never requests Core Location permission.
+    var locationLabel: String {
+        didSet { defaults.set(locationLabel, forKey: Keys.locationLabel) }
+    }
     var listenKindsRaw: String {
         didSet { defaults.set(listenKindsRaw, forKey: Keys.listenKinds) }
     }
@@ -143,6 +147,7 @@ final class SettingsStore {
         static let speechBackendURL = "sg.speechBackendURL"
         static let speechBackendToken = "sg.speechBackendToken"
         static let speechTargets = "sg.speechTargets"
+        static let locationLabel = "sg.locationLabel"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -180,6 +185,7 @@ final class SettingsStore {
         speechBackendURL = defaults.string(forKey: Keys.speechBackendURL) ?? ""
         speechBackendToken = defaults.string(forKey: Keys.speechBackendToken) ?? ""
         speechAlertTargets = defaults.string(forKey: Keys.speechTargets) ?? ""
+        locationLabel = defaults.string(forKey: Keys.locationLabel) ?? ""
         if let storedKinds = defaults.string(forKey: Keys.listenKinds) {
             listenKindsRaw = storedKinds
         } else {

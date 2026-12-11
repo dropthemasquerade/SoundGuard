@@ -156,7 +156,8 @@ final class MonitoringCoordinator {
             baseURL: settings.speechBackendURL,
             token: settings.speechBackendToken,
             deviceID: settings.cloudDeviceID,
-            targets: settings.speechAlertTargets
+            targets: settings.speechAlertTargets,
+            locationLabel: settings.locationLabel
         )
         alertPollTask?.cancel()
         if settings.speechBackendEnabled {

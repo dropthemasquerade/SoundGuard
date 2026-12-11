@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct SpeechAnalyzeResponse: Sendable {
     var id: String
@@ -41,19 +44,33 @@ final class SpeechBackendService: @unchecked Sendable {
     private var token = ""
     private var deviceID = ""
     private var targets = ""
+    private var locationLabel = ""
     private let session: URLSession
+    private let isoFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
 
     init(session: URLSession = .shared) {
         self.session = session
     }
 
-    func configure(enabled: Bool, baseURL: String, token: String, deviceID: String, targets: String) {
+    func configure(
+        enabled: Bool,
+        baseURL: String,
+        token: String,
+        deviceID: String,
+        targets: String,
+        locationLabel: String = ""
+    ) {
         lock.lock()
         self.enabled = enabled
         self.baseURL = baseURL
         self.token = token
         self.deviceID = deviceID
         self.targets = targets
+        self.locationLabel = locationLabel
         lock.unlock()
     }
 
@@ -63,11 +80,12 @@ final class SpeechBackendService: @unchecked Sendable {
         guard let url = endpoint(cfg.baseURL, path: "soundguard/text") else {
             return .failure(SpeechBackendError.badURL)
         }
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "device_id": cfg.deviceID,
             "client_id": entry.id.uuidString,
-            "started_at": ISO8601DateFormatter().string(from: entry.startedAt),
-            "ended_at": ISO8601DateFormatter().string(from: entry.endedAt),
+            "started_at": isoString(entry.startedAt),
+            "ended_at": isoString(entry.endedAt),
+            "captured_at": isoString(entry.startedAt),
             "locale": entry.locale,
             "speaker_count": entry.speakerCount,
             "transcript": entry.text,
@@ -81,6 +99,7 @@ final class SpeechBackendService: @unchecked Sendable {
                 ]
             }
         ]
+        mergeDeviceMeta(&body, locationLabel: cfg.locationLabel)
         do {
             let data = try await postJSON(url: url, token: cfg.token, body: body)
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -93,7 +112,7 @@ final class SpeechBackendService: @unchecked Sendable {
         }
     }
 
-    func uploadAudio(samples: [Float], clientID: UUID, targets: String?) async -> Result<SpeechAnalyzeResponse, Error> {
+    func uploadAudio(samples: [Float], clientID: UUID, targets: String?, transcript: String? = nil) async -> Result<SpeechAnalyzeResponse, Error> {
         let cfg = snapshot()
         guard cfg.enabled else { return .failure(SpeechBackendError.disabled) }
         guard let url = endpoint(cfg.baseURL, path: "soundguard/audio") else {
@@ -105,12 +124,23 @@ final class SpeechBackendService: @unchecked Sendable {
         let boundary = "sg-\(UUID().uuidString)"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         authorize(&request, token: cfg.token)
-        let meta: [String: Any] = [
+        var meta: [String: Any] = [
             "device_id": cfg.deviceID,
             "client_id": clientID.uuidString,
             "sample_rate": 16_000,
-            "targets": targets ?? cfg.targets
+            "targets": targets ?? cfg.targets,
+            "captured_at": isoString(Date()),
+            "audio_meta": [
+                "format": "wav",
+                "duration": Double(samples.count) / 16_000.0,
+                "size": wav.count,
+                "filename": "clip.wav"
+            ]
         ]
+        if let transcript, !transcript.isEmpty {
+            meta["transcript"] = transcript
+        }
+        mergeDeviceMeta(&meta, locationLabel: cfg.locationLabel)
         guard let metaData = try? JSONSerialization.data(withJSONObject: meta) else {
             return .failure(SpeechBackendError.badResponse)
         }
@@ -175,18 +205,44 @@ final class SpeechBackendService: @unchecked Sendable {
         var token: String
         var deviceID: String
         var targets: String
+        var locationLabel: String
     }
 
     private func snapshot() -> Config {
         lock.lock()
         defer { lock.unlock() }
-        return Config(enabled: enabled, baseURL: baseURL, token: token, deviceID: deviceID, targets: targets)
+        return Config(
+            enabled: enabled,
+            baseURL: baseURL,
+            token: token,
+            deviceID: deviceID,
+            targets: targets,
+            locationLabel: locationLabel
+        )
+    }
+
+    private func isoString(_ date: Date) -> String {
+        if let s = isoFormatter.string(for: date) {
+            return s
+        }
+        return ISO8601DateFormatter().string(from: date)
+    }
+
+    private func mergeDeviceMeta(_ body: inout [String: Any], locationLabel: String) {
+        let meta = DeviceSource.current()
+        body["device_name"] = meta.name
+        body["device_model"] = meta.model
+        body["device_source"] = meta.source
+        let label = locationLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !label.isEmpty {
+            body["location_name"] = label
+            body["location"] = ["name": label]
+        }
     }
 
     private func endpoint(_ base: String, path: String) -> URL? {
         var text = base.trimmingCharacters(in: .whitespacesAndNewlines)
         while text.hasSuffix("/") { text.removeLast() }
-        // Accept either https://host/v1/hlj/client or https://host
         if text.hasSuffix("/v1/hlj/client") {
             return URL(string: text + "/" + path)
         }
@@ -230,10 +286,45 @@ final class SpeechBackendService: @unchecked Sendable {
         line("Content-Type: application/json\r\n\r\n")
         body.append(meta)
         line("\r\n--\(boundary)\r\n")
-        line("Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n")
+        line("Content-Disposition: form-data; name=\"audio\"; filename=\"\(filename)\"\r\n")
         line("Content-Type: audio/wav\r\n\r\n")
         body.append(file)
         line("\r\n--\(boundary)--\r\n")
         return body
+    }
+}
+
+enum DeviceSource {
+    struct Meta {
+        var name: String
+        var model: String
+        var source: String
+    }
+
+    static func current() -> Meta {
+        #if canImport(UIKit)
+        let name = UIDevice.current.name
+        let model = machineIdentifier()
+        let system = UIDevice.current.systemVersion
+        let source = "iOS \(system) / SoundGuard / \(model)"
+        return Meta(name: name, model: model, source: source)
+        #else
+        return Meta(name: "Mac", model: "Simulator", source: "macOS / SoundGuard")
+        #endif
+    }
+
+    private static func machineIdentifier() -> String {
+        #if canImport(UIKit)
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        let mirror = Mirror(reflecting: systemInfo.machine)
+        let identifier = mirror.children.reduce("") { partial, element in
+            guard let value = element.value as? Int8, value != 0 else { return partial }
+            return partial + String(UnicodeScalar(UInt8(value)))
+        }
+        return identifier.isEmpty ? UIDevice.current.model : identifier
+        #else
+        return "unknown"
+        #endif
     }
 }

@@ -126,6 +126,14 @@ struct SettingsView: View {
                                 .onChange(of: settings.speechAlertTargets) { _, _ in
                                     model.applySpeechLog()
                                 }
+                            TextField("LOCATION LABEL (optional)", text: $settings.locationLabel)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.text)
+                                .onChange(of: settings.locationLabel) { _, _ in
+                                    model.applySpeechLog()
+                                }
                             Text("DEVICE  \(settings.cloudDeviceID)")
                                 .font(SGTheme.micro)
                                 .foregroundStyle(SGTheme.dim)

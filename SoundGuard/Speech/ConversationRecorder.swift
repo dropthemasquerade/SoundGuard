@@ -1,5 +1,16 @@
 import Foundation
 
+/// Decides which frames enter the speech log. This is wider than the alarm veto and does not feed alarms.
+enum SpeechCollect {
+    static func heard(_ frame: AudioFrameFeatures) -> Bool {
+        if frame.speech { return true }
+        guard frame.energy >= 0.003 else { return false }
+        guard frame.pitchConfidence >= 0.4, frame.pitchHz >= 70, frame.pitchHz <= 500 else { return false }
+        guard frame.spectralFlatness < 0.42, frame.formantContrast >= 0.42 else { return false }
+        return true
+    }
+}
+
 struct ConversationClip: Sendable {
     var samples: [Float]
     var frames: [DialogueFrame]
@@ -53,14 +64,15 @@ struct ConversationRecorder {
         var voiced = 0
         var quiet = 0
         for frame in incoming {
+            let heard = SpeechCollect.heard(frame)
             frames.append(DialogueFrame(
                 time: frame.timestamp,
                 energy: Double(frame.energy),
                 pitchHz: Double(frame.pitchHz),
                 pitchConfidence: Double(frame.pitchConfidence),
-                speech: frame.speech
+                speech: heard
             ))
-            if frame.speech { voiced += 1 } else { quiet += 1 }
+            if heard { voiced += 1 } else { quiet += 1 }
         }
         let hop = Double(AudioDSP.hopLength) / AudioDSP.sampleRate
         if !open, voiced > 0 {
@@ -84,6 +96,20 @@ struct ConversationRecorder {
         let span = end - clipStart
         let ready = open && speechAccum >= Self.minSpeech && (silenceAccum >= Self.endSilence || span >= Self.maxSpan)
         guard ready else { return nil }
+        return close(end: end, now: now)
+    }
+
+    /// Closes an open conversation when listening stops, without waiting for a pause.
+    mutating func finish(now: Date) -> ConversationClip? {
+        guard enabled, open else { return nil }
+        let ready = speechAccum >= Self.minSpeech
+        let end = bufferStart + Double(samples.count) / Self.sampleRate
+        guard ready else {
+            open = false
+            speechAccum = 0
+            silenceAccum = 0
+            return nil
+        }
         return close(end: end, now: now)
     }
 

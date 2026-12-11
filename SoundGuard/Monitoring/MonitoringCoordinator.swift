@@ -356,7 +356,7 @@ final class MonitoringCoordinator {
     }
 
     func startListening() {
-        guard hasActiveTarget else {
+        guard hasActiveTarget || settings.speechLogEnabled else {
             lastError = "Save a reference sound before arming."
             return
         }
@@ -538,6 +538,12 @@ final class MonitoringCoordinator {
             startCapture()
         case .stopCapture:
             capture.stop()
+            matching.finishConversation { clip in
+                Task { @MainActor in
+                    guard let clip else { return }
+                    self.ingestConversation(clip)
+                }
+            }
             liveLevel = 0
             liveConfidence = 0
             hearingVoice = false
@@ -790,6 +796,12 @@ final class MatchingPipeline: @unchecked Sendable {
     func setSpeechLog(enabled: Bool) {
         queue.async { [self] in
             conversations.setEnabled(enabled)
+        }
+    }
+
+    func finishConversation(completion: @escaping (ConversationClip?) -> Void) {
+        queue.async { [self] in
+            completion(conversations.finish(now: Date()))
         }
     }
 

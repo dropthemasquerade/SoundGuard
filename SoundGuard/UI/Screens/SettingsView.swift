@@ -93,7 +93,7 @@ struct SettingsView: View {
                             .onChange(of: settings.speechLogEnabled) { _, _ in
                                 model.applySpeechLog()
                             }
-                        Text("While listening is armed, talking is transcribed on this iPhone. Mandarin is recognized first. Another on-device language is used only when the Mandarin model is missing. One pause closes a conversation. Up to \(DialogueSegmenter.maxSpeakers) speakers are kept apart by pitch. Text is stored under LOG → SPEECH. Turn on BACKEND ANALYZE below to upload pending text to client-api for AI review. Alarms are unchanged. Recognition stays on this iPhone.")
+                        Text("Collects every voice while listening is armed, including speech that does not match the saved target. With this on, arming does not require a target. Mandarin is recognized first. Another on-device language is used only when the Mandarin model is missing. One pause closes a conversation, and stopping listening stores the open one. Up to \(DialogueSegmenter.maxSpeakers) speakers are kept apart by pitch. Text is stored under LOG → SPEECH. Turn on BACKEND ANALYZE below to upload pending text to client-api for AI review. Alarms still require a target match. Recognition stays on this iPhone.")
                             .font(SGTheme.micro)
                             .foregroundStyle(SGTheme.dim)
                             .fixedSize(horizontal: false, vertical: true)

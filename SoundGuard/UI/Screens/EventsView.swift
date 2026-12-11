@@ -67,7 +67,7 @@ struct EventsView: View {
     private var speechList: some View {
         Group {
             if model.coordinator.speechLogs.isEmpty {
-                empty("NO CONVERSATIONS YET", "Turn on SPEECH LOG in SYS, then arm listening. Mandarin is recognized first. A pause stores the words. Up to \(DialogueSegmenter.maxSpeakers) speakers are labeled. The text stays on this iPhone until a later upload.")
+                empty("NO CONVERSATIONS YET", "Turn on SPEECH LOG in SYS, then arm listening. Every voice is stored, even when it does not match the target. Mandarin is recognized first. A pause stores the words. Up to \(DialogueSegmenter.maxSpeakers) speakers are labeled. The text stays on this iPhone until a later upload.")
             } else {
                 ScrollView {
                     VStack(spacing: 12) {

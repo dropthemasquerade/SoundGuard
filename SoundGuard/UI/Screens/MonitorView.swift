@@ -27,7 +27,7 @@ struct MonitorView: View {
                         .foregroundStyle(SGTheme.magenta)
                 }
                 if model.settings.speechLogEnabled, phase == .monitoring {
-                    Text("SPEECH LOG")
+                    Text("ALL SPEECH")
                         .font(SGTheme.micro)
                         .tracking(2)
                         .foregroundStyle(SGTheme.cyan)

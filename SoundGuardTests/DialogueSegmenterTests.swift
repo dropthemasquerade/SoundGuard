@@ -78,6 +78,62 @@ final class DialogueSegmenterTests: XCTestCase {
         XCTAssertEqual(clip?.frames.first?.time ?? -1, 0, accuracy: 0.02)
     }
 
+    func testCollectAllStoresVoicesTheAlarmVetoDidNotFlag() {
+        let voice = AudioFrameFeatures(
+            mfcc: [],
+            energy: 0.02,
+            timestamp: 0,
+            pitchHz: 180,
+            pitchConfidence: 0.8,
+            harmonicity: 0.4,
+            partials: [],
+            spectralFlux: 0.08,
+            spectralFlatness: 0.2,
+            formantContrast: 0.45,
+            bandEntropy: 1.2,
+            speech: false
+        )
+        let tone = AudioFrameFeatures(
+            mfcc: [],
+            energy: 0.02,
+            timestamp: 0,
+            pitchHz: 440,
+            pitchConfidence: 0.95,
+            harmonicity: 0.9,
+            partials: [],
+            spectralFlux: 0.01,
+            spectralFlatness: 0.05,
+            formantContrast: 0.1,
+            bandEntropy: 0.4,
+            speech: false
+        )
+        XCTAssertTrue(SpeechCollect.heard(voice))
+        XCTAssertFalse(SpeechCollect.heard(tone))
+
+        var recorder = ConversationRecorder()
+        recorder.setEnabled(true)
+        var frames: [AudioFrameFeatures] = []
+        for index in 0..<80 {
+            var frame = voice
+            frame.timestamp = Double(index) * 0.01
+            frames.append(frame)
+        }
+        XCTAssertNil(recorder.append(chunk: Array(repeating: 0, count: 80 * 160), frames: frames, streamTime: 0, now: Date(timeIntervalSince1970: 1)))
+        let quiet = chunk(start: 0.8, hops: 130, speech: false, pitch: 0)
+        let clip = recorder.append(chunk: quiet.samples, frames: quiet.frames, streamTime: 0.8, now: Date(timeIntervalSince1970: 3))
+        XCTAssertEqual(clip?.frames.filter(\.speech).count, 80)
+    }
+
+    func testStoppingListeningStoresAnOpenConversation() {
+        var recorder = ConversationRecorder()
+        recorder.setEnabled(true)
+        let spoken = chunk(start: 0, hops: 80, speech: true, pitch: 140)
+        XCTAssertNil(recorder.append(chunk: spoken.samples, frames: spoken.frames, streamTime: 0, now: Date(timeIntervalSince1970: 1)))
+        let clip = recorder.finish(now: Date(timeIntervalSince1970: 2))
+        XCTAssertEqual(clip?.frames.filter(\.speech).count, 80)
+        XCTAssertNil(recorder.finish(now: Date(timeIntervalSince1970: 3)))
+    }
+
     func testSpeechLogKeepsTheNewestAndThePendingQueue() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }

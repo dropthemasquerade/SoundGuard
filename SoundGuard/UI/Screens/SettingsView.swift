@@ -93,10 +93,48 @@ struct SettingsView: View {
                             .onChange(of: settings.speechLogEnabled) { _, _ in
                                 model.applySpeechLog()
                             }
-                        Text("While listening is armed, talking is transcribed on this iPhone. Mandarin is recognized first. Another on-device language is used only when the Mandarin model is missing. One pause closes a conversation. Up to \(DialogueSegmenter.maxSpeakers) speakers are kept apart by pitch, so two or more people can be separated, and another voice joins the nearest of those. Similar voices can share a label. The text is stored under LOG → SPEECH and is marked pending. It is not uploaded yet. A later update can send that log for backend AI analysis when the sound itself cannot be analyzed. Alarms are unchanged. Recognition stays on this iPhone.")
+                        Text("While listening is armed, talking is transcribed on this iPhone. Mandarin is recognized first. Another on-device language is used only when the Mandarin model is missing. One pause closes a conversation. Up to \(DialogueSegmenter.maxSpeakers) speakers are kept apart by pitch. Text is stored under LOG → SPEECH. Turn on BACKEND ANALYZE below to upload pending text to client-api for AI review. Alarms are unchanged. Recognition stays on this iPhone.")
                             .font(SGTheme.micro)
                             .foregroundStyle(SGTheme.dim)
                             .fixedSize(horizontal: false, vertical: true)
+                        Toggle("BACKEND ANALYZE", isOn: $settings.speechBackendEnabled)
+                            .onChange(of: settings.speechBackendEnabled) { _, _ in
+                                model.applySpeechLog()
+                            }
+                        if settings.speechBackendEnabled {
+                            TextField("https://mini.huangliji.tech/v1/hlj/client", text: $settings.speechBackendURL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.text)
+                                .onChange(of: settings.speechBackendURL) { _, _ in
+                                    model.applySpeechLog()
+                                }
+                            SecureField("API TOKEN", text: $settings.speechBackendToken)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.text)
+                                .onChange(of: settings.speechBackendToken) { _, _ in
+                                    model.applySpeechLog()
+                                }
+                            TextField("ALERT TARGETS (comma keywords)", text: $settings.speechAlertTargets)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.text)
+                                .onChange(of: settings.speechAlertTargets) { _, _ in
+                                    model.applySpeechLog()
+                                }
+                            Text("DEVICE  \(settings.cloudDeviceID)")
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.dim)
+                                .lineLimit(1)
+                            Text("Pending speech logs upload as text. A hit returns in the upload response and can also arrive via alert polling. Without an APNs certificate on the server, the phone raises a local high-priority alarm from that response or poll. APNs push is optional when keys are configured server-side.")
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.dim)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     .tint(SGTheme.cyan)
 

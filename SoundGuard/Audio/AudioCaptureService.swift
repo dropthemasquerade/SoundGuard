@@ -23,6 +23,12 @@ final class AudioCaptureService {
         return running
     }
 
+    /// True when the input node reports a usable hardware format after session activation.
+    var hasUsableInput: Bool {
+        let format = engine.inputNode.inputFormat(forBus: 0)
+        return format.sampleRate > 0 && format.channelCount > 0
+    }
+
     func start() throws {
         lock.lock()
         let already = running
@@ -36,7 +42,11 @@ final class AudioCaptureService {
         let input = engine.inputNode
         let inputFormat = input.inputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
-            throw NSError(domain: "SoundGuard", code: 21, userInfo: [NSLocalizedDescriptionKey: "Audio input is not available"])
+            throw NSError(
+                domain: "SoundGuard",
+                code: 21,
+                userInfo: [NSLocalizedDescriptionKey: "Audio input is not ready yet"]
+            )
         }
 
         converter = AVAudioConverter(from: inputFormat, to: targetFormat)

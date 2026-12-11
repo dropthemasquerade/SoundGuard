@@ -75,6 +75,18 @@ final class SettingsStore {
     var speechLogEnabled: Bool {
         didSet { defaults.set(speechLogEnabled, forKey: Keys.speechLog) }
     }
+    var speechBackendEnabled: Bool {
+        didSet { defaults.set(speechBackendEnabled, forKey: Keys.speechBackend) }
+    }
+    var speechBackendURL: String {
+        didSet { defaults.set(speechBackendURL, forKey: Keys.speechBackendURL) }
+    }
+    var speechBackendToken: String {
+        didSet { defaults.set(speechBackendToken, forKey: Keys.speechBackendToken) }
+    }
+    var speechAlertTargets: String {
+        didSet { defaults.set(speechAlertTargets, forKey: Keys.speechTargets) }
+    }
     var listenKindsRaw: String {
         didSet { defaults.set(listenKindsRaw, forKey: Keys.listenKinds) }
     }
@@ -127,6 +139,10 @@ final class SettingsStore {
         static let cloudDevice = "sg.cloudDevice"
         static let listenKinds = "sg.listenKinds"
         static let speechLog = "sg.speechLog"
+        static let speechBackend = "sg.speechBackend"
+        static let speechBackendURL = "sg.speechBackendURL"
+        static let speechBackendToken = "sg.speechBackendToken"
+        static let speechTargets = "sg.speechTargets"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -160,6 +176,10 @@ final class SettingsStore {
             cloudDeviceID = storedDevice
         }
         speechLogEnabled = defaults.object(forKey: Keys.speechLog) as? Bool ?? false
+        speechBackendEnabled = defaults.object(forKey: Keys.speechBackend) as? Bool ?? false
+        speechBackendURL = defaults.string(forKey: Keys.speechBackendURL) ?? ""
+        speechBackendToken = defaults.string(forKey: Keys.speechBackendToken) ?? ""
+        speechAlertTargets = defaults.string(forKey: Keys.speechTargets) ?? ""
         if let storedKinds = defaults.string(forKey: Keys.listenKinds) {
             listenKindsRaw = storedKinds
         } else {

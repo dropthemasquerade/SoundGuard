@@ -32,6 +32,12 @@ final class MonitoringCoordinator {
     private let speechStore = SpeechLogStore()
     private var speechChain: Task<Void, Never>?
     private var speechGeneration = 0
+    private let speechBackend = SpeechBackendService()
+    private var alertPollTask: Task<Void, Never>?
+    private let templateQueue = DispatchQueue(label: "soundguard.template", qos: .userInitiated)
+    private var targetGeneration = 0
+    private var didPrepare = false
+    private var captureStartTask: Task<Void, Never>?
 
     private var observers: [NSObjectProtocol] = []
     private var boundaryTimer: Timer?
@@ -63,7 +69,6 @@ final class MonitoringCoordinator {
         review.onPending = { [weak self] count in
             self?.cloudPending = count
         }
-        speechLogs = speechStore.load()
         quietMode.onOutput = { [weak self] output in
             guard let self else { return }
             self.quietPosture = output.posture
@@ -114,21 +119,56 @@ final class MonitoringCoordinator {
         listenForSessionEvents()
     }
 
-    func prepare() {
-        alarmManager.prepareNotifications()
+    /// First-paint friendly prepare: permissions and heavy template work are deferred.
+    func prepareAsync() async {
+        if didPrepare {
+            reloadTarget()
+            syncPublishedState()
+            return
+        }
+        didPrepare = true
         machine.setResumeFlags(afterReset: settings.resumeAfterReset, afterInterrupt: settings.resumeAfterInterrupt)
-        reloadTarget()
+        speechLogs = speechStore.load()
+        // Restore open alarms before requesting notification permission only when needed.
         restoreOpenEventIfNeeded()
+        if phase.isAlarmSurface || settings.notificationsEnabled {
+            alarmManager.prepareNotifications()
+        }
         applyCloudReview()
         applySpeechLog()
-        cloud.start()
+        applySpeechBackend()
+        await reloadTargetAsync()
         syncPublishedState()
     }
 
     func applySpeechLog() {
         matching.setSpeechLog(enabled: settings.speechLogEnabled)
+        // Do not prompt for speech recognition until the user turns the feature on.
         if settings.speechLogEnabled {
             DialogueTranscriber.requestAccess()
+        }
+        applySpeechBackend()
+    }
+
+    func applySpeechBackend() {
+        speechBackend.configure(
+            enabled: settings.speechBackendEnabled,
+            baseURL: settings.speechBackendURL,
+            token: settings.speechBackendToken,
+            deviceID: settings.cloudDeviceID,
+            targets: settings.speechAlertTargets
+        )
+        alertPollTask?.cancel()
+        if settings.speechBackendEnabled {
+            flushPendingSpeechUploads()
+            alertPollTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 8_000_000_000)
+                    await self?.pollRemoteAlerts()
+                }
+            }
+        } else {
+            alertPollTask = nil
         }
     }
 
@@ -153,12 +193,67 @@ final class MonitoringCoordinator {
                 return
             }
             self.speechLogs = speechStore.load()
+            if self.settings.speechBackendEnabled {
+                self.uploadSpeech(entry)
+            }
         }
+    }
+
+    private func flushPendingSpeechUploads() {
+        for entry in speechStore.pendingUploads() {
+            uploadSpeech(entry)
+        }
+    }
+
+    private func uploadSpeech(_ entry: SpeechLogEntry) {
+        Task { [weak self] in
+            guard let self else { return }
+            let result = await self.speechBackend.uploadText(entry)
+            switch result {
+            case .success(let response):
+                self.speechStore.markUploaded(
+                    id: entry.id,
+                    remoteAlertID: response.alertID,
+                    summary: response.summary
+                )
+                self.speechLogs = self.speechStore.load()
+                if response.hit {
+                    self.handleSpeechAlert(response, fallbackName: "SPEECH HIT")
+                }
+            case .failure:
+                self.speechStore.markFailed(id: entry.id)
+                self.speechLogs = self.speechStore.load()
+            }
+        }
+    }
+
+    private func pollRemoteAlerts() async {
+        guard settings.speechBackendEnabled else { return }
+        let alerts = await speechBackend.fetchAlerts()
+        for alert in alerts where alert.hit && !alert.acked {
+            handleSpeechAlert(alert, fallbackName: alert.title.isEmpty ? "REMOTE ALERT" : alert.title)
+            await speechBackend.ackAlert(id: alert.id)
+        }
+    }
+
+    private func handleSpeechAlert(_ alert: SpeechAnalyzeResponse, fallbackName: String) {
+        guard !phase.isAlarmSurface else { return }
+        if settings.notificationsEnabled {
+            alarmManager.prepareNotifications()
+        }
+        let snapshot = AlarmSnapshot(
+            id: UUID(),
+            soundName: alert.title.isEmpty ? fallbackName : alert.title,
+            detectedAt: Date(),
+            confidence: alert.confidence
+        )
+        dispatch(.cloudDetected(snapshot))
     }
 
     func applyCloudReview() {
         matching.setCloudReview(enabled: settings.cloudReviewEnabled)
         if settings.cloudReviewEnabled {
+            cloud.start()
             cloud.refresh()
         } else {
             cloud.cancel()
@@ -174,49 +269,79 @@ final class MonitoringCoordinator {
     }
 
     func reloadTarget() {
+        Task { @MainActor in
+            await reloadTargetAsync()
+        }
+    }
+
+    /// Rebuilds / contrasts templates off the main actor, then applies them on the DSP queue.
+    func reloadTargetAsync() async {
         matching.resetSession()
         guard let sound = events.activeSound(),
-              let data = events.templateData(id: sound.id),
-              let decoded = try? references.decodeTemplate(data) else {
+              let data = events.templateData(id: sound.id) else {
             matching.clearTarget()
             hasActiveTarget = false
             return
         }
-        let template = contrasted(refreshedTemplate(decoded, for: sound), activeID: sound.id)
+        let activeID = sound.id
+        let fileName = sound.fileName
+        let profile = sound.profile
+        let threshold = settings.similarityThreshold
+        let hits = settings.consecutiveHits
+        let mode = settings.listenMode
+        let kinds = settings.listenKinds
+        let others: [(UUID, Data)] = events.sounds().compactMap { item in
+            guard item.id != activeID, let blob = events.templateData(id: item.id) else { return nil }
+            return (item.id, blob)
+        }
+        let fileURL = references.fileURL(for: fileName)
+        targetGeneration += 1
+        let generation = targetGeneration
+        let references = self.references
+
+        let built: (ReferenceTemplate, Data?)? = await withCheckedContinuation { continuation in
+            templateQueue.async {
+                guard let decoded = try? references.decodeTemplate(data) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                var template = decoded
+                var encodedUpdate: Data?
+                if template.featureVersion < ReferenceTemplate.currentFeatureVersion,
+                   FileManager.default.fileExists(atPath: fileURL.path),
+                   let rebuilt = try? references.buildTemplate(from: fileURL, profile: profile).0,
+                   let encoded = try? references.encode(rebuilt) {
+                    template = rebuilt
+                    encodedUpdate = encoded
+                }
+                let contra = others.compactMap { _, blob in try? references.decodeTemplate(blob) }
+                if !contra.isEmpty {
+                    let fitted = template.model.refit(contra: contra, pitchHz: template.pitchHz, pitched: template.pitched)
+                    if fitted.isTrained {
+                        template.model = fitted
+                    }
+                }
+                continuation.resume(returning: (template, encodedUpdate))
+            }
+        }
+
+        guard generation == targetGeneration else { return }
+        guard let built else {
+            matching.clearTarget()
+            hasActiveTarget = false
+            return
+        }
+        if let encoded = built.1 {
+            try? events.updateTemplate(id: activeID, templateData: encoded)
+        }
         matching.load(
-            template: template,
-            threshold: settings.similarityThreshold,
-            consecutiveHits: settings.consecutiveHits,
-            mode: settings.listenMode,
-            listenKinds: settings.listenKinds
+            template: built.0,
+            threshold: threshold,
+            consecutiveHits: hits,
+            mode: mode,
+            listenKinds: kinds
         )
         hasActiveTarget = true
-    }
-
-    private func refreshedTemplate(_ template: ReferenceTemplate, for sound: ReferenceSound) -> ReferenceTemplate {
-        guard template.featureVersion < ReferenceTemplate.currentFeatureVersion else { return template }
-        let url = references.fileURL(for: sound.fileName)
-        guard FileManager.default.fileExists(atPath: url.path),
-              let rebuilt = try? references.buildTemplate(from: url, profile: sound.profile).0,
-              let encoded = try? references.encode(rebuilt) else {
-            return template
-        }
-        try? events.updateTemplate(id: sound.id, templateData: encoded)
-        return rebuilt
-    }
-
-    /// Other saved targets are extra negatives, so the armed clip is not confused with them.
-    private func contrasted(_ template: ReferenceTemplate, activeID: UUID) -> ReferenceTemplate {
-        let others = events.sounds().compactMap { sound -> ReferenceTemplate? in
-            guard sound.id != activeID, let data = events.templateData(id: sound.id) else { return nil }
-            return try? references.decodeTemplate(data)
-        }
-        guard !others.isEmpty else { return template }
-        let fitted = template.model.refit(contra: others, pitchHz: template.pitchHz, pitched: template.pitched)
-        guard fitted.isTrained else { return template }
-        var copy = template
-        copy.model = fitted
-        return copy
     }
 
     func prepareForPreview() throws {
@@ -434,6 +559,9 @@ final class MonitoringCoordinator {
             standby.stop()
         case .startAlarm(let snapshot):
             // The mic session is already active. If iOS refuses a mode change, still play.
+            if settings.notificationsEnabled {
+                alarmManager.prepareNotifications()
+            }
             quietMode.refresh(settings: settings, phase: machine.state.phase)
             try? session.configureForPlayback()
             alarmManager.start(
@@ -474,23 +602,47 @@ final class MonitoringCoordinator {
             return
         }
         standby.stop()
-        do {
-            try beginCapture()
-        } catch {
-            capture.stop()
-            do {
-                try beginCapture()
-            } catch {
-                dispatch(.captureFailed(AudioSessionController.message(for: error)))
-            }
+        captureStartTask?.cancel()
+        captureStartTask = Task { @MainActor in
+            await self.beginCaptureWithRetry()
         }
     }
 
-    private func beginCapture() throws {
+    private func beginCaptureWithRetry() async {
+        var lastError: Error?
+        for attempt in 1...5 {
+            if Task.isCancelled { return }
+            do {
+                try beginCapture(reload: attempt == 1)
+                return
+            } catch {
+                lastError = error
+                capture.stop()
+                // Cold start often reports sampleRate 0 until the route settles.
+                let delay = UInt64(attempt) * 90_000_000
+                try? await Task.sleep(nanoseconds: delay)
+            }
+        }
+        if let lastError {
+            dispatch(.captureFailed(AudioSessionController.message(for: lastError)))
+        }
+    }
+
+    private func beginCapture(reload: Bool) throws {
         try session.configureForMonitoring()
         matching.resetSession()
         matching.discardRecentAudio()
-        reloadTarget()
+        if reload {
+            // Kick async reload; matching already has the last target if any.
+            reloadTarget()
+        }
+        guard capture.hasUsableInput else {
+            throw NSError(
+                domain: "SoundGuard",
+                code: 21,
+                userInfo: [NSLocalizedDescriptionKey: "Audio input is not ready yet"]
+            )
+        }
         try capture.start()
         dispatch(.captureStarted)
     }

@@ -9,11 +9,14 @@ final class MonitoringCoordinator {
     private(set) var phase: AppPhase = .idle
     private(set) var liveLevel: Float = 0
     private(set) var liveConfidence: Float = 0
+    private(set) var hearingVoice = false
     private(set) var activeAlarm: AlarmSnapshot?
     private(set) var lastError: String?
     private(set) var hasActiveTarget = false
     private(set) var quietPosture: QuietPosture = .off
     private(set) var presentsAlarm = false
+    private(set) var cloudPending = 0
+    private(set) var speechLogs: [SpeechLogEntry] = []
 
     private var machine = AppStateMachine()
     private let capture = AudioCaptureService()
@@ -25,6 +28,10 @@ final class MonitoringCoordinator {
     private let events: EventStore
     private let settings: SettingsStore
     private let references: ReferenceAudioService
+    private let cloud: CloudReviewService
+    private let speechStore = SpeechLogStore()
+    private var speechChain: Task<Void, Never>?
+    private var speechGeneration = 0
 
     private var observers: [NSObjectProtocol] = []
     private var boundaryTimer: Timer?
@@ -36,6 +43,27 @@ final class MonitoringCoordinator {
         self.events = events
         self.settings = settings
         self.references = references
+        let review = CloudReviewService()
+        cloud = review
+        review.config = { [weak self] in
+            guard let self else {
+                return CloudEndpoint(enabled: false, baseURL: "", token: "", deviceID: "", uploadKinds: SoundKind.listenDefault)
+            }
+            return CloudEndpoint(
+                enabled: self.settings.cloudReviewEnabled,
+                baseURL: self.settings.cloudReviewURL,
+                token: self.settings.cloudReviewToken,
+                deviceID: self.settings.cloudDeviceID,
+                uploadKinds: self.settings.listenKinds
+            )
+        }
+        review.onAlarm = { [weak self] item in
+            self?.handleCloud(item)
+        }
+        review.onPending = { [weak self] count in
+            self?.cloudPending = count
+        }
+        speechLogs = speechStore.load()
         quietMode.onOutput = { [weak self] output in
             guard let self else { return }
             self.quietPosture = output.posture
@@ -45,17 +73,26 @@ final class MonitoringCoordinator {
         }
         let pipeline = matching
         capture.onSamples = { [weak self] samples, time in
-            pipeline.process(samples: samples, time: time) { result, level, confidence, clip in
+            pipeline.process(samples: samples, time: time) { result, level, confidence, clip, voice, review, conversation in
                 Task { @MainActor in
                     guard let coordinator = self else { return }
                     coordinator.liveLevel = level
                     if coordinator.suppressDetection {
                         coordinator.liveConfidence = 0
+                        coordinator.hearingVoice = false
                         return
                     }
                     coordinator.liveConfidence = confidence
+                    coordinator.hearingVoice = voice
+                    if let conversation {
+                        coordinator.ingestConversation(conversation)
+                    }
                     if let result {
                         coordinator.handleDetection(result, clip: clip ?? [])
+                    } else if var review {
+                        let name = coordinator.events.activeSound()?.name ?? "TARGET"
+                        review.reference.name = name
+                        coordinator.cloud.observe(review)
                     }
                 }
             }
@@ -82,7 +119,58 @@ final class MonitoringCoordinator {
         machine.setResumeFlags(afterReset: settings.resumeAfterReset, afterInterrupt: settings.resumeAfterInterrupt)
         reloadTarget()
         restoreOpenEventIfNeeded()
+        applyCloudReview()
+        applySpeechLog()
+        cloud.start()
         syncPublishedState()
+    }
+
+    func applySpeechLog() {
+        matching.setSpeechLog(enabled: settings.speechLogEnabled)
+        if settings.speechLogEnabled {
+            DialogueTranscriber.requestAccess()
+        }
+    }
+
+    func clearSpeechLogs() {
+        speechGeneration += 1
+        speechChain?.cancel()
+        speechStore.clear()
+        speechLogs = []
+    }
+
+    private func ingestConversation(_ clip: ConversationClip) {
+        guard settings.speechLogEnabled else { return }
+        let generation = speechGeneration
+        let previous = speechChain
+        speechChain = Task { [speechStore] in
+            await previous?.value
+            guard !Task.isCancelled, generation == self.speechGeneration else { return }
+            let entry = await DialogueTranscriber.transcribe(clip)
+            guard !Task.isCancelled, generation == self.speechGeneration else { return }
+            speechStore.append(entry)
+            guard generation == self.speechGeneration else {
+                return
+            }
+            self.speechLogs = speechStore.load()
+        }
+    }
+
+    func applyCloudReview() {
+        matching.setCloudReview(enabled: settings.cloudReviewEnabled)
+        if settings.cloudReviewEnabled {
+            cloud.refresh()
+        } else {
+            cloud.cancel()
+            cloudPending = 0
+        }
+    }
+
+    func applyListenKinds() {
+        matching.setListenKinds(settings.listenKinds)
+        if settings.cloudReviewEnabled {
+            cloud.refresh()
+        }
     }
 
     func reloadTarget() {
@@ -94,12 +182,13 @@ final class MonitoringCoordinator {
             hasActiveTarget = false
             return
         }
-        let template = refreshedTemplate(decoded, for: sound)
+        let template = contrasted(refreshedTemplate(decoded, for: sound), activeID: sound.id)
         matching.load(
             template: template,
             threshold: settings.similarityThreshold,
             consecutiveHits: settings.consecutiveHits,
-            mode: settings.listenMode
+            mode: settings.listenMode,
+            listenKinds: settings.listenKinds
         )
         hasActiveTarget = true
     }
@@ -114,6 +203,20 @@ final class MonitoringCoordinator {
         }
         try? events.updateTemplate(id: sound.id, templateData: encoded)
         return rebuilt
+    }
+
+    /// Other saved targets are extra negatives, so the armed clip is not confused with them.
+    private func contrasted(_ template: ReferenceTemplate, activeID: UUID) -> ReferenceTemplate {
+        let others = events.sounds().compactMap { sound -> ReferenceTemplate? in
+            guard sound.id != activeID, let data = events.templateData(id: sound.id) else { return nil }
+            return try? references.decodeTemplate(data)
+        }
+        guard !others.isEmpty else { return template }
+        let fitted = template.model.refit(contra: others, pitchHz: template.pitchHz, pitched: template.pitched)
+        guard fitted.isTrained else { return template }
+        var copy = template
+        copy.model = fitted
+        return copy
     }
 
     func prepareForPreview() throws {
@@ -137,6 +240,25 @@ final class MonitoringCoordinator {
 
     func stopListening() {
         dispatch(.stopTapped)
+    }
+
+    func reportVisualDetection(name: String, confidence: Double, proof: Data? = nil) {
+        guard !phase.isAlarmSurface else { return }
+        let snapshot = AlarmSnapshot(
+            id: UUID(),
+            soundName: name,
+            detectedAt: Date(),
+            confidence: confidence
+        )
+        // Written before the alarm starts so the notification can attach this file.
+        if let proof {
+            AlarmProofStore.save(proof, id: snapshot.id)
+        }
+        dispatch(.visualDetected(snapshot))
+        guard activeAlarm?.id == snapshot.id else {
+            AlarmProofStore.delete(snapshot.id)
+            return
+        }
     }
 
     func acknowledge() {
@@ -243,6 +365,7 @@ final class MonitoringCoordinator {
             confidence: result.confidence
         )
         dispatch(.targetDetected(snapshot))
+        cloud.noteLocalAlarm(at: snapshot.detectedAt)
         // Ignored detections (already alarming, or outside the window) must not leave a clip.
         guard activeAlarm?.id == snapshot.id else { return }
         TriggerClipStore.save(samples: clip, id: snapshot.id)
@@ -266,6 +389,22 @@ final class MonitoringCoordinator {
         syncPublishedState()
     }
 
+    private func handleCloud(_ item: CloudReviewItem) {
+        guard !phase.isAlarmSurface else { return }
+        let snapshot = AlarmSnapshot(
+            id: UUID(),
+            soundName: item.targetName,
+            detectedAt: item.capturedAt,
+            confidence: item.displayConfidence
+        )
+        dispatch(.cloudDetected(snapshot))
+        guard activeAlarm?.id == snapshot.id else { return }
+        cloud.consume(item.id)
+        if !item.samples.isEmpty {
+            TriggerClipStore.save(samples: item.samples, id: snapshot.id)
+        }
+    }
+
     private func execute(_ command: AppCommand) {
         switch command {
         case .requestPermission:
@@ -276,7 +415,9 @@ final class MonitoringCoordinator {
             capture.stop()
             liveLevel = 0
             liveConfidence = 0
+            hearingVoice = false
             if machine.state.phase == .idle || machine.state.phase == .permissionDenied {
+                cloud.cancel()
                 standby.stop()
                 session.deactivate()
             }
@@ -284,6 +425,7 @@ final class MonitoringCoordinator {
             capture.stop()
             liveLevel = 0
             liveConfidence = 0
+            hearingVoice = false
             // Stay on playAndRecord. A later switch back from `.playback` while locked
             // is rejected with OSStatus !int.
             try? session.configureForMonitoring()
@@ -429,8 +571,77 @@ final class MatchingPipeline: @unchecked Sendable {
     /// Last few seconds of microphone audio, copied only when a detection latches.
     private var recent: [Float] = []
     private let recentLimit = 16_000 * 5
+    private var cloudReview = false
+    private var referenceSummary = CloudReference(
+        name: "",
+        duration: 0,
+        pitchHz: 0,
+        pitched: false,
+        partials: [],
+        harmonicity: 0
+    )
+    private var reviewSimilarity = 0.0
+    private var reviewEnergy = 0.0
+    private var reviewSpeech = false
+    private var reviewPartial = 0.0
+    private var reviewHave = false
+    private var reviewCues: [SoundKindCue] = []
+    private var lastReviewEmit: TimeInterval = -10
+    private var listenCues: [SoundKindCue] = []
+    private var listenQuiet = 0
+    private var conversations = ConversationRecorder()
 
-    func load(template: ReferenceTemplate, threshold: Double, consecutiveHits: Int, mode: ListenMode) {
+    private func closeReview() {
+        reviewHave = false
+        reviewCues.removeAll(keepingCapacity: true)
+    }
+
+    private func closeListen() {
+        listenCues.removeAll(keepingCapacity: true)
+        listenQuiet = 0
+    }
+
+    /// Loud frames get a kind from the last ~400 ms. Quiet frames stay unlabeled.
+    /// A tone with no speech flag is not forced into voice.
+    private func labeled(_ score: MatchScore, frame: AudioFrameFeatures) -> MatchScore {
+        var gated = score
+        if frame.energy >= 0.0006 {
+            listenQuiet = 0
+            listenCues.append(SoundKindCue(frame))
+            if listenCues.count > 40 {
+                listenCues.removeFirst(listenCues.count - 40)
+            }
+            gated.kind = SoundKindClassifier.classify(listenCues, allowVoice: listenCues.contains(where: \.speech))
+        } else {
+            listenQuiet += 1
+            if listenQuiet >= 20 {
+                listenCues.removeAll(keepingCapacity: true)
+            }
+        }
+        return gated
+    }
+
+    func setCloudReview(enabled: Bool) {
+        queue.async { [self] in
+            cloudReview = enabled
+            if !enabled { closeReview() }
+        }
+    }
+
+    func setListenKinds(_ kinds: Set<SoundKind>) {
+        queue.async { [self] in
+            detection.allowedKinds = kinds
+            closeListen()
+        }
+    }
+
+    func setSpeechLog(enabled: Bool) {
+        queue.async { [self] in
+            conversations.setEnabled(enabled)
+        }
+    }
+
+    func load(template: ReferenceTemplate, threshold: Double, consecutiveHits: Int, mode: ListenMode, listenKinds: Set<SoundKind>) {
         queue.sync {
             listenMode = mode
             matcher.load(template)
@@ -440,9 +651,19 @@ final class MatchingPipeline: @unchecked Sendable {
             parameters.consecutiveHits = max(2, consecutiveHits)
             detection.parameters = parameters
             detection.mode = mode
+            detection.allowedKinds = listenKinds
             detection.referenceDuration = template.duration
             detection.templatePartials = template.partials
             detection.templateHarmonicity = template.harmonicity
+            closeListen()
+            referenceSummary = CloudReference(
+                name: "",
+                duration: template.duration,
+                pitchHz: Double(template.pitchHz),
+                pitched: template.pitched,
+                partials: template.partials.map(Double.init),
+                harmonicity: Double(template.harmonicity)
+            )
             detection.resetLatch()
             detection.resetSession()
             extractor.reset()
@@ -455,6 +676,9 @@ final class MatchingPipeline: @unchecked Sendable {
             extractor.harmonicHz = 0
             extractor.reset()
             detection.resetLatch()
+            closeReview()
+            closeListen()
+            conversations.reset()
         }
     }
 
@@ -463,6 +687,9 @@ final class MatchingPipeline: @unchecked Sendable {
             extractor.reset()
             matcher.resetBuffer()
             detection.resetSession()
+            closeReview()
+            closeListen()
+            conversations.reset()
         }
     }
 
@@ -481,6 +708,9 @@ final class MatchingPipeline: @unchecked Sendable {
             matcher.resetBuffer()
             detection.resetLatch()
             detection.resetSession()
+            closeReview()
+            closeListen()
+            conversations.reset()
         }
     }
 
@@ -488,6 +718,9 @@ final class MatchingPipeline: @unchecked Sendable {
     func discardRecentAudio() {
         queue.async { [self] in
             recent.removeAll(keepingCapacity: true)
+            closeReview()
+            closeListen()
+            conversations.reset()
         }
     }
 
@@ -499,28 +732,71 @@ final class MatchingPipeline: @unchecked Sendable {
         }
     }
 
-    func process(samples: [Float], time: TimeInterval, completion: @escaping (DetectionResult?, Float, Float, [Float]?) -> Void) {
+    func process(samples: [Float], time: TimeInterval, completion: @escaping (DetectionResult?, Float, Float, [Float]?, Bool, ReviewWindow?, ConversationClip?) -> Void) {
         queue.async { [self] in
             recent.append(contentsOf: samples)
             if recent.count > recentLimit {
                 recent.removeFirst(recent.count - recentLimit)
             }
             let frames = extractor.append(samples, streamTime: time)
+            let conversation = conversations.append(chunk: samples, frames: frames, streamTime: time, now: Date())
             var result: DetectionResult?
             var confidence: Float = 0
             var energy: Float = PCMConvert.rms(samples)
+            var voice = false
             for frame in frames {
                 let score = matcher.score(frame: frame)
                 let shown = listenMode == .harmonic ? max(score.similarity, score.partialMatch) : score.similarity
                 confidence = max(confidence, shown)
                 energy = max(energy, score.energy)
+                if score.speech { voice = true }
+                let gated = labeled(score, frame: frame)
                 if result == nil {
-                    result = detection.process(score)
+                    result = detection.process(gated)
+                }
+                if cloudReview, result == nil, !score.pitchDropout {
+                    let candidate = Double(shown)
+                    if CloudReviewPolicy.shouldCapture(
+                        similarity: candidate,
+                        energy: Double(score.energy),
+                        speech: score.speech
+                    ) {
+                        if !reviewHave || candidate > reviewSimilarity {
+                            if !reviewHave { reviewCues.removeAll(keepingCapacity: true) }
+                            reviewHave = true
+                            reviewSimilarity = candidate
+                            reviewEnergy = Double(score.energy)
+                            reviewSpeech = score.speech
+                            reviewPartial = Double(score.partialMatch)
+                        }
+                        if reviewHave {
+                            reviewCues.append(SoundKindCue(frame))
+                            if reviewCues.count > 48 {
+                                reviewCues.removeFirst(reviewCues.count - 48)
+                            }
+                        }
+                    }
                 }
             }
             lastLevel = energy
             let clip: [Float]? = result == nil ? nil : recent
-            completion(result, min(1, energy * 8), confidence, clip)
+            var review: ReviewWindow?
+            if result != nil {
+                closeReview()
+            } else if cloudReview, reviewHave, time - lastReviewEmit >= 1, recent.count >= 1_600 {
+                review = ReviewWindow(
+                    similarity: reviewSimilarity,
+                    energy: reviewEnergy,
+                    speech: reviewSpeech,
+                    partialMatch: reviewPartial,
+                    kind: SoundKindClassifier.classify(reviewCues, allowVoice: reviewCues.contains(where: \.speech)),
+                    samples: recent,
+                    reference: referenceSummary
+                )
+                lastReviewEmit = time
+                closeReview()
+            }
+            completion(result, min(1, energy * 8), confidence, clip, voice, review, conversation)
         }
     }
 }

@@ -1,0 +1,144 @@
+import XCTest
+@testable import SoundGuard
+
+final class DialogueSegmenterTests: XCTestCase {
+    func testMandarinIsTriedBeforeThePhoneLanguage() {
+        let locales = DialogueTranscriber.recognitionLocales(current: Locale(identifier: "en-US"))
+        let codes = locales.map { $0.identifier(.bcp47) }
+        XCTAssertEqual(codes.first, Locale(identifier: "zh-CN").identifier(.bcp47))
+        XCTAssertLessThan(codes.firstIndex(of: codes[0]) ?? 0, codes.firstIndex(of: "en-US") ?? -1)
+        XCTAssertEqual(codes.last, "en-US")
+    }
+
+    func testTwoPitchesBecomeTwoSpeakers() {
+        let frames = speech(from: 0, to: 1.0, pitch: 110) + speech(from: 1.3, to: 2.3, pitch: 220)
+        let words = [
+            TimedWord(text: "hello", start: 0.1, duration: 0.4),
+            TimedWord(text: "there", start: 0.6, duration: 0.3),
+            TimedWord(text: "你好", start: 1.5, duration: 0.4)
+        ]
+        let turns = DialogueSegmenter.turns(frames: frames, words: words)
+        XCTAssertEqual(DialogueSegmenter.speakerCount(frames: frames), 2)
+        XCTAssertEqual(turns.map(\.speaker), [1, 2])
+        XCTAssertEqual(turns.map(\.text), ["hello there", "你好"])
+    }
+
+    func testClosePitchesStayOneSpeakerAndALongGapSplitsTurns() {
+        let frames = speech(from: 0, to: 0.4, pitch: 140) + speech(from: 1.2, to: 1.6, pitch: 152)
+        let words = [
+            TimedWord(text: "one", start: 0.05, duration: 0.2),
+            TimedWord(text: "two", start: 1.3, duration: 0.2)
+        ]
+        let turns = DialogueSegmenter.turns(frames: frames, words: words)
+        XCTAssertEqual(DialogueSegmenter.speakerCount(frames: frames), 1)
+        XCTAssertEqual(turns.count, 2)
+        XCTAssertEqual(turns.map(\.speaker), [1, 1])
+    }
+
+    func testChineseWordsJoinWithoutASpace() {
+        let frames = speech(from: 0, to: 1.0, pitch: 180)
+        let words = [
+            TimedWord(text: "你", start: 0.1, duration: 0.2),
+            TimedWord(text: "好", start: 0.4, duration: 0.2)
+        ]
+        let turns = DialogueSegmenter.turns(frames: frames, words: words)
+        XCTAssertEqual(turns.map(\.text), ["你好"])
+    }
+
+    func testAFifthVoiceJoinsTheNearestOfFour() {
+        let frames = speech(from: 0.0, to: 0.4, pitch: 80)
+            + speech(from: 0.9, to: 1.3, pitch: 120)
+            + speech(from: 1.8, to: 2.2, pitch: 180)
+            + speech(from: 2.7, to: 3.1, pitch: 270)
+            + speech(from: 3.6, to: 4.0, pitch: 400)
+        let words = [80.0, 120, 180, 270, 400].enumerated().map { index, _ in
+            TimedWord(text: "w\(index)", start: Double(index) * 0.9 + 0.1, duration: 0.15)
+        }
+        let turns = DialogueSegmenter.turns(frames: frames, words: words)
+        XCTAssertEqual(DialogueSegmenter.speakerCount(frames: frames), 4)
+        XCTAssertEqual(turns.map(\.speaker), [1, 2, 3, 4, 4])
+    }
+
+    func testShortSpeechDoesNotCloseAndAPauseDoes() {
+        var recorder = ConversationRecorder()
+        recorder.setEnabled(true)
+        let early = chunk(start: 0, hops: 20, speech: true, pitch: 120)
+        XCTAssertNil(recorder.append(chunk: early.samples, frames: early.frames, streamTime: 0, now: Date(timeIntervalSince1970: 10)))
+        let quiet = chunk(start: 0.2, hops: 130, speech: false, pitch: 0)
+        XCTAssertNil(recorder.append(chunk: quiet.samples, frames: quiet.frames, streamTime: 0.2, now: Date(timeIntervalSince1970: 11)))
+
+        var again = ConversationRecorder()
+        again.setEnabled(true)
+        let speech = chunk(start: 0, hops: 80, speech: true, pitch: 120)
+        XCTAssertNil(again.append(chunk: speech.samples, frames: speech.frames, streamTime: 0, now: Date(timeIntervalSince1970: 20)))
+        let pause = chunk(start: 0.8, hops: 130, speech: false, pitch: 0)
+        let clip = again.append(chunk: pause.samples, frames: pause.frames, streamTime: 0.8, now: Date(timeIntervalSince1970: 22))
+        XCTAssertEqual(clip?.samples.count, (80 + 130) * 160)
+        XCTAssertEqual(clip?.frames.filter(\.speech).count, 80)
+        XCTAssertEqual(clip?.frames.first?.time ?? -1, 0, accuracy: 0.02)
+    }
+
+    func testSpeechLogKeepsTheNewestAndThePendingQueue() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SpeechLogStore(directory: directory)
+        let oldest = entry("first")
+        store.append(oldest)
+        store.append(entry("second"))
+        XCTAssertEqual(store.load().map(\.locale), ["second", "first"])
+        XCTAssertEqual(store.pendingUploads().count, 2)
+        let log = try String(contentsOf: directory.appendingPathComponent("dialogue.log"), encoding: .utf8)
+        XCTAssertTrue(log.contains("SPEAKER 1  0.0-0.4s  first"))
+        for index in 0..<SpeechLogStore.maxEntries {
+            store.append(entry("n\(index)"))
+        }
+        let loaded = store.load()
+        XCTAssertEqual(loaded.count, SpeechLogStore.maxEntries)
+        XCTAssertFalse(loaded.contains { $0.locale == "first" })
+        store.clear()
+        XCTAssertTrue(store.load().isEmpty)
+    }
+
+    private func entry(_ text: String) -> SpeechLogEntry {
+        SpeechLogEntry(
+            id: UUID(),
+            startedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            endedAt: Date(timeIntervalSince1970: 1_700_000_001),
+            locale: text,
+            speakerCount: 1,
+            turns: [DialogueTurn(speaker: 1, text: text, start: 0, end: 0.4)],
+            uploadState: "pending"
+        )
+    }
+
+    private func speech(from start: Double, to end: Double, pitch: Double) -> [DialogueFrame] {
+        var frames: [DialogueFrame] = []
+        var time = start
+        while time < end {
+            frames.append(DialogueFrame(time: time, energy: 0.02, pitchHz: pitch, pitchConfidence: 0.9, speech: true))
+            time += 0.05
+        }
+        return frames
+    }
+
+    private func chunk(start: Double, hops: Int, speech: Bool, pitch: Double) -> (samples: [Float], frames: [AudioFrameFeatures]) {
+        var frames: [AudioFrameFeatures] = []
+        for index in 0..<hops {
+            frames.append(AudioFrameFeatures(
+                mfcc: [],
+                energy: speech ? 0.02 : 0.0001,
+                timestamp: start + Double(index) * 0.01,
+                pitchHz: Float(pitch),
+                pitchConfidence: speech ? 0.9 : 0,
+                harmonicity: 0,
+                partials: [],
+                spectralFlux: 0,
+                spectralFlatness: 0.1,
+                formantContrast: 0.2,
+                bandEntropy: 0,
+                speech: speech
+            ))
+        }
+        return (Array(repeating: 0, count: hops * 160), frames)
+    }
+}

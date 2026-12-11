@@ -1,7 +1,7 @@
 import Foundation
 
 enum WaveFile {
-    static func write(samples: [Float], to url: URL, sampleRate: Int = 16_000) throws {
+    static func encode(samples: [Float], sampleRate: Int = 16_000) -> Data {
         let frames = samples.count
         var pcm = Data(count: frames * MemoryLayout<Int16>.size)
         pcm.withUnsafeMutableBytes { raw in
@@ -36,6 +36,11 @@ enum WaveFile {
         append("data")
         appendU32(dataSize)
         data.append(pcm)
+        return data
+    }
+
+    static func write(samples: [Float], to url: URL, sampleRate: Int = 16_000) throws {
+        let data = encode(samples: samples, sampleRate: sampleRate)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
     }

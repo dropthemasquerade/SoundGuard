@@ -18,6 +18,7 @@ struct CaptureEditorView: View {
     @State private var end: TimeInterval
     @State private var denoise = false
     @State private var enhance = false
+    @State private var shareItem: SharedAudio?
 
     init(
         samples: [Float],
@@ -109,6 +110,11 @@ struct CaptureEditorView: View {
                 }
 
                 HStack(spacing: 10) {
+                    IconActionButton(systemName: "square.and.arrow.up", label: "Export", color: SGTheme.magenta) {
+                        exportCurrent()
+                    }
+                    .disabled(limitMessage != nil)
+                    .opacity(limitMessage == nil ? 1 : 0.4)
                     NeonButton(title: model.isPreviewingEdit ? "STOP" : "PLAY", color: SGTheme.blue, filled: false) {
                         togglePreview()
                     }
@@ -124,6 +130,9 @@ struct CaptureEditorView: View {
             .padding(20)
         }
         .onAppear { model.banner = nil }
+        .sheet(item: $shareItem) { item in
+            ActivityShareSheet(url: item.url)
+        }
         .onChange(of: denoise) { _, _ in model.stopPreview() }
         .onChange(of: enhance) { _, _ in model.stopPreview() }
         .onChange(of: start) { _, _ in model.stopPreview() }
@@ -173,6 +182,15 @@ struct CaptureEditorView: View {
         }
         let processed = CaptureProcessor.process(samples, edit: currentEdit)
         model.previewEditedSamples(processed)
+    }
+
+    private func exportCurrent() {
+        guard limitMessage == nil else { return }
+        model.stopPreview()
+        let processed = CaptureProcessor.process(samples, edit: currentEdit)
+        if let url = model.exportURL(samples: processed, name: name) {
+            shareItem = SharedAudio(url: url)
+        }
     }
 
     private func nudgeStart(_ delta: TimeInterval) {

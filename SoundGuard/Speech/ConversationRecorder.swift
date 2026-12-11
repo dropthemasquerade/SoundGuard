@@ -1,0 +1,122 @@
+import Foundation
+
+struct ConversationClip: Sendable {
+    var samples: [Float]
+    var frames: [DialogueFrame]
+    var startedAt: Date
+    var endedAt: Date
+}
+
+/// Keeps the armed microphone buffer and closes it after a pause in speech.
+struct ConversationRecorder {
+    private(set) var enabled = false
+    private var samples: [Float] = []
+    private var frames: [DialogueFrame] = []
+    private var bufferStart: TimeInterval = 0
+    private var haveBuffer = false
+    private var open = false
+    private var clipStart: TimeInterval = 0
+    private var openedAt = Date.distantPast
+    private var speechAccum = 0.0
+    private var silenceAccum = 0.0
+
+    static let sampleRate = 16_000.0
+    static let maxSpan = 30.0
+    static let minSpeech = 0.7
+    static let endSilence = 1.2
+    static let preroll = 0.35
+    private static let retain = 48.0
+
+    mutating func setEnabled(_ on: Bool) {
+        guard enabled != on else { return }
+        enabled = on
+        reset()
+    }
+
+    mutating func reset() {
+        samples.removeAll(keepingCapacity: true)
+        frames.removeAll(keepingCapacity: true)
+        haveBuffer = false
+        open = false
+        speechAccum = 0
+        silenceAccum = 0
+    }
+
+    mutating func append(chunk: [Float], frames incoming: [AudioFrameFeatures], streamTime: TimeInterval, now: Date) -> ConversationClip? {
+        guard enabled else { return nil }
+        if !haveBuffer {
+            bufferStart = streamTime
+            haveBuffer = true
+        }
+        samples.append(contentsOf: chunk)
+        trimIfNeeded()
+        var voiced = 0
+        var quiet = 0
+        for frame in incoming {
+            frames.append(DialogueFrame(
+                time: frame.timestamp,
+                energy: Double(frame.energy),
+                pitchHz: Double(frame.pitchHz),
+                pitchConfidence: Double(frame.pitchConfidence),
+                speech: frame.speech
+            ))
+            if frame.speech { voiced += 1 } else { quiet += 1 }
+        }
+        let hop = Double(AudioDSP.hopLength) / AudioDSP.sampleRate
+        if !open, voiced > 0 {
+            open = true
+            let back = min(Self.preroll, max(0, streamTime - bufferStart))
+            clipStart = max(bufferStart, streamTime - back)
+            openedAt = now.addingTimeInterval(-back)
+            speechAccum = 0
+            silenceAccum = 0
+        }
+        if open {
+            speechAccum += Double(voiced) * hop
+            if voiced > 0 {
+                silenceAccum = 0
+            } else {
+                let quietSpan = incoming.isEmpty ? Double(chunk.count) / Self.sampleRate : Double(quiet) * hop
+                silenceAccum += quietSpan
+            }
+        }
+        let end = streamTime + Double(chunk.count) / Self.sampleRate
+        let span = end - clipStart
+        let ready = open && speechAccum >= Self.minSpeech && (silenceAccum >= Self.endSilence || span >= Self.maxSpan)
+        guard ready else { return nil }
+        return close(end: end, now: now)
+    }
+
+    private mutating func close(end: TimeInterval, now: Date) -> ConversationClip? {
+        let start = clipStart
+        let startIndex = index(for: start)
+        let endIndex = index(for: end)
+        let slice = endIndex > startIndex ? Array(samples[startIndex..<endIndex]) : []
+        let kept = frames.compactMap { frame -> DialogueFrame? in
+            guard frame.time >= start - 0.02, frame.time <= end + 0.02 else { return nil }
+            var copy = frame
+            copy.time -= start
+            return copy
+        }
+        open = false
+        speechAccum = 0
+        silenceAccum = 0
+        guard slice.count >= Int(Self.sampleRate * 0.3) else { return nil }
+        return ConversationClip(samples: slice, frames: kept, startedAt: openedAt, endedAt: now)
+    }
+
+    private func index(for time: TimeInterval) -> Int {
+        let raw = Int(((time - bufferStart) * Self.sampleRate).rounded(.down))
+        return min(samples.count, max(0, raw))
+    }
+
+    private mutating func trimIfNeeded() {
+        let maxCount = Int(Self.retain * Self.sampleRate)
+        guard samples.count > maxCount else { return }
+        let drop = samples.count - maxCount
+        samples.removeFirst(drop)
+        bufferStart += Double(drop) / Self.sampleRate
+        if open { clipStart = max(clipStart, bufferStart) }
+        frames.removeAll { $0.time < bufferStart - 0.05 }
+    }
+}

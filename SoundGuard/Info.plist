@@ -2,6 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>SoundGuard uses the camera to watch for objects you marked and to alarm when one of them appears. Video stays on this iPhone.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>SoundGuard uses the microphone to record a reference sound and to listen for that sound. Speech Log, when on, transcribes conversation on this iPhone. If you turn on cloud review, a short near-miss clip is compressed and sent to your review server.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>SoundGuard transcribes conversations in Mandarin on this iPhone when Speech Log is on. The recording is not sent to Apple.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

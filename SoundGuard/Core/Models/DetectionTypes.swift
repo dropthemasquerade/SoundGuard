@@ -32,6 +32,16 @@ struct AudioFrameFeatures {
     var pitchConfidence: Float
     var harmonicity: Float
     var partials: [Float]
+    var spectralFlux: Float
+    var spectralFlatness: Float
+    var formantContrast: Float
+    var bandEntropy: Float
+    var speech: Bool
+    /// Eight coarse log-mel bands for the time-spectrum trace. Empty on older call sites.
+    var bands: [Float] = []
+    /// Harmonics of this frame's own pitch. Matching still uses the target fundamental.
+    var liveHarmonicity: Float = 0
+    var livePartials: [Float] = []
 }
 
 struct ReferenceTemplate: Codable, Equatable {
@@ -48,9 +58,13 @@ struct ReferenceTemplate: Codable, Equatable {
     var harmonicHz: Float
     /// Share of the spectrum explained by those partials.
     var harmonicity: Float
+    /// Fit from this collected clip. Empty until the clip is long enough to train.
+    var model: LocalSoundModel
+    /// Coarse log-mel energy over the clip, resampled to a fixed length.
+    var trace: [[Float]]
     var featureVersion: Int
 
-    static let currentFeatureVersion = 3
+    static let currentFeatureVersion = 5
 
     init(
         frames: [[Float]],
@@ -62,6 +76,8 @@ struct ReferenceTemplate: Codable, Equatable {
         partials: [Float] = [],
         harmonicHz: Float = 0,
         harmonicity: Float = 0,
+        model: LocalSoundModel = LocalSoundModel(),
+        trace: [[Float]] = [],
         featureVersion: Int = currentFeatureVersion
     ) {
         self.frames = frames
@@ -73,11 +89,13 @@ struct ReferenceTemplate: Codable, Equatable {
         self.partials = partials
         self.harmonicHz = harmonicHz
         self.harmonicity = harmonicity
+        self.model = model
+        self.trace = trace
         self.featureVersion = featureVersion
     }
 
     private enum CodingKeys: String, CodingKey {
-        case frames, mean, duration, profile, pitchHz, pitched, partials, harmonicHz, harmonicity, featureVersion
+        case frames, mean, duration, profile, pitchHz, pitched, partials, harmonicHz, harmonicity, model, trace, featureVersion
     }
 
     init(from decoder: Decoder) throws {
@@ -91,6 +109,8 @@ struct ReferenceTemplate: Codable, Equatable {
         partials = try container.decodeIfPresent([Float].self, forKey: .partials) ?? []
         harmonicHz = try container.decodeIfPresent(Float.self, forKey: .harmonicHz) ?? 0
         harmonicity = try container.decodeIfPresent(Float.self, forKey: .harmonicity) ?? 0
+        model = try container.decodeIfPresent(LocalSoundModel.self, forKey: .model) ?? LocalSoundModel()
+        trace = try container.decodeIfPresent([[Float]].self, forKey: .trace) ?? []
         featureVersion = try container.decodeIfPresent(Int.self, forKey: .featureVersion) ?? 1
     }
 
@@ -105,6 +125,8 @@ struct ReferenceTemplate: Codable, Equatable {
         try container.encode(partials, forKey: .partials)
         try container.encode(harmonicHz, forKey: .harmonicHz)
         try container.encode(harmonicity, forKey: .harmonicity)
+        try container.encode(model, forKey: .model)
+        try container.encode(trace, forKey: .trace)
         try container.encode(featureVersion, forKey: .featureVersion)
     }
 }
@@ -116,6 +138,12 @@ struct MatchScore {
     var harmonicity: Float = 0
     var partials: [Float] = []
     var partialMatch: Float = 0
+    /// Live frame was flagged as speech. It counts only when LISTEN FOR includes voice.
+    var speech: Bool = false
+    /// Pitched target, but this frame has no confident pitch. It must not add a hit or wipe the streak.
+    var pitchDropout: Bool = false
+    /// Label of the recent loud frames. Nil when this frame is too quiet to label.
+    var kind: SoundKind? = nil
 }
 
 struct DetectionResult: Equatable {

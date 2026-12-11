@@ -20,7 +20,7 @@ First-party APIs only: SwiftUI, AVFoundation, Accelerate, UserNotifications, Cor
 - Settings: resume listening after reset, haptics, volume, notifications, interrupt resume.
 - Honest capability copy: feature matching works for stable beeps/alarms; it is not a general-purpose classifier.
 
-Out of v1: accounts, cloud, ads, subscriptions, Core ML, watch, widgets.
+Out of v1: accounts, ads, subscriptions, Core ML, watch, widgets. Optional cloud review is off until a review server URL is set.
 
 ## 2. System architecture
 
@@ -97,7 +97,7 @@ See Swift sources. Contract summary:
 - `ReferenceAudioService` records/imports, writes Documents/References, builds `ReferenceTemplate`.
 - `AudioFeatureExtractor.append` → `[AudioFrameFeatures]` (MFCC 13, energy).
 - `SoundMatcher.score` → cosine similarity in `[0, 1]`.
-- `DetectionEngine.process` → optional `DetectionResult` once, then latched.
+- `DetectionEngine.process` → optional `DetectionResult` once, then latched. SYS → LISTEN FOR drops kinds that are off. Voice stays off unless checked, which is the only way speech can alarm. The saved target still has to match.
 - `MonitoringCoordinator` is the only object that mutates `AppPhase`.
 - `AlarmManager.start` is idempotent; `stop` is idempotent.
 - `EventStore` / `SettingsStore` are the persistence façades.
@@ -115,7 +115,7 @@ See Swift sources. Contract summary:
 | Local notifications | Authorization request at runtime; no Info.plist usage string |
 | Privacy manifest | UserDefaults (CA92.1), file timestamps (C617.1) |
 
-No extra entitlements. No network.
+No extra entitlements. Cloud review is the only network path, and it stays off until the user sets a review URL. `NSAllowsLocalNetworking` allows that URL on the LAN. A public review server should be HTTPS.
 
 ## 8. Background limits (do not over-claim)
 
@@ -147,3 +147,22 @@ v1 ships 1–3.
 **On device:** mic permission deny/allow; record beep; arm; play the beep; alarm stays after sound ends; ack/reset; double-reset; import file; background with alarm audio; incoming call interruption; kill-and-relaunch restores unacked alarm UI.
 
 **Matching limits:** test with the actual target, similar tones, speech, and silence. Raise threshold if false positives appear.
+
+## 11. Cloud review
+
+A strong local match still alarms immediately when SYS → LISTEN FOR allows that kind, and a cloud result never clears an alarm that already started. Voice is off by default. The same checked set decides which near misses may be uploaded.
+
+Near misses (similarity at least 0.50, or 0.62 when the frame was vetoed as speech, and energy at least 0.0008) are labeled on the phone as voice, electronic, animal, mechanical, or instrument. Only kinds checked under LISTEN FOR are coalesced, compressed as zlib WAV, and posted to the review server. Unchecked kinds are dropped before upload and do not fail open. The phone does not talk to the file server or the AI gateway.
+
+`server/` is that review service:
+
+- `POST /v1/clips` and `GET /v1/clips/{id}` are its own upload and download.
+- When `FILESERVER_URL` is set, the compressed bytes are mirrored to `POST /rpc/fs/blob`.
+- When `AI_GATEWAY_URL` is set, measurements go to `POST /rpc/sound-match/review`. The gateway sees numbers, not audio.
+- A match alarms. A rejection at confidence 0.75 or higher is dropped. Anything else alarms when the clip is 10 minutes old.
+
+The armed app polls `GET /v1/reviews`. Disarm drops clips that have not alarmed. Force-quit pauses delivery until the next launch; a clip that is already past its deadline alarms then. Background audio can keep the poll alive, but iOS can still suspend it.
+
+## 12. Speech log
+
+SYS → SPEECH LOG is off until the user turns it on. While listening is armed, a pause after speech closes a clip of at most 30 seconds. The on-device speech recognizer turns it into text, trying Mandarin (zh-CN) first and another installed language only when that model is missing. Audio is not sent to Apple. Pitch splits the clip into at most 4 speakers, so two or more voices can be kept apart and a further voice joins the nearest. The text is stored at Documents/SpeechLogs/entries.json and dialogue.log. Each entry's uploadState is `pending`. Nothing is uploaded yet; `pendingUploads()` is the queue for a later backend pass when numeric review cannot read the words. Alarms and the speech veto are unchanged.

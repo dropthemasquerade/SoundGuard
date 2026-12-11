@@ -182,6 +182,27 @@ final class CaptureProcessorTests: XCTestCase {
     }
 }
 
+final class SampleExportTests: XCTestCase {
+    func testExportFileNameKeepsWordsAndDropsPathCharacters() {
+        XCTAssertEqual(ReferenceAudioService.exportFileName("Zoom"), "Zoom.wav")
+        XCTAssertEqual(ReferenceAudioService.exportFileName("微信"), "微信.wav")
+        XCTAssertEqual(ReferenceAudioService.exportFileName("a/b:c"), "a-b-c.wav")
+        XCTAssertEqual(ReferenceAudioService.exportFileName("  ...  "), "sample.wav")
+    }
+
+    func testExportWavIsAReadableFile() throws {
+        let service = ReferenceAudioService()
+        let samples: [Float] = (0..<1_600).map { index in
+            sin(2 * Float.pi * 440 * Float(index) / 16_000) * 0.2
+        }
+        let url = try service.writeExportWav(samples: samples, displayName: "Beep")
+        XCTAssertEqual(url.lastPathComponent, "Beep.wav")
+        let loaded = try AudioFeatureExtractor.loadMono16k(url: url).0
+        XCTAssertEqual(loaded.count, samples.count)
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
 private struct LCG {
     var state: UInt64
 

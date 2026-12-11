@@ -12,3 +12,4 @@ DerivedData/
 timeline.xctimeline
 playground.xcworkspace
 .swiftpm/
+server/data/

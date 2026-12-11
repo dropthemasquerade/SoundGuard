@@ -16,6 +16,10 @@ struct SoundGuardApp: App {
                     if phase == .active {
                         model.coordinator.handleSceneActive()
                     }
+                    model.vision.follow(phase: model.coordinator.phase, active: phase == .active)
+                }
+                .onChange(of: model.coordinator.phase) { _, phase in
+                    model.vision.follow(phase: phase, active: scenePhase == .active)
                 }
         }
         .modelContainer(model.container)

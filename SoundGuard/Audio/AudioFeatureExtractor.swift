@@ -13,6 +13,7 @@ final class AudioFeatureExtractor {
     private var lastSample: Float = 0
     private var frameIndex: Int = 0
     private var streamTime: TimeInterval = 0
+    private let speechTracker = SpeechTracker()
 
     func reset() {
         pending.removeAll(keepingCapacity: true)
@@ -21,6 +22,7 @@ final class AudioFeatureExtractor {
         lastSample = 0
         frameIndex = 0
         streamTime = 0
+        speechTracker.reset()
     }
 
     func append(_ samples: [Float], streamTime: TimeInterval? = nil) -> [AudioFrameFeatures] {
@@ -47,6 +49,9 @@ final class AudioFeatureExtractor {
     }
 
     func extractTemplate(from samples: [Float], profile: SoundProfile) -> ReferenceTemplate {
+        let harmonic = HarmonicProfile.fingerprint(samples: samples)
+        // Live frames measure partials at this fundamental. Train on that same measurement.
+        harmonicHz = harmonic.hz
         reset()
         let frames = append(samples, streamTime: 0)
         reset()
@@ -56,7 +61,6 @@ final class AudioFeatureExtractor {
         let mean = meanVector(mfccs)
         let duration = Double(samples.count) / AudioDSP.sampleRate
         let identity = pitchIdentity(of: chosen)
-        let harmonic = HarmonicProfile.fingerprint(samples: samples)
         return ReferenceTemplate(
             frames: mfccs,
             mean: mean,
@@ -66,7 +70,9 @@ final class AudioFeatureExtractor {
             pitched: identity.pitched,
             partials: harmonic.partials,
             harmonicHz: harmonic.hz,
-            harmonicity: harmonic.harmonicity
+            harmonicity: harmonic.harmonicity,
+            model: LocalSoundModel.train(frames: chosen),
+            trace: SpectralTrace.fingerprint(chosen.map(\.bands))
         )
     }
 
@@ -115,6 +121,14 @@ final class AudioFeatureExtractor {
         let mfcc = MFCC.dct(logMel)
         let pitch = PitchEstimator.estimate(pitchWindow)
         let harmonic = HarmonicProfile.measure(power: power, fundamentalHz: harmonicHz)
+        let liveHz: Float = pitch.confidence >= 0.45 ? pitch.hz : 0
+        let liveHarmonic = HarmonicProfile.measure(power: power, fundamentalHz: liveHz)
+        let voice = speechTracker.push(
+            power: power,
+            pitchHz: pitch.hz,
+            pitchConfidence: pitch.confidence,
+            energy: energy
+        )
         return AudioFrameFeatures(
             mfcc: mfcc,
             energy: energy,
@@ -122,7 +136,15 @@ final class AudioFeatureExtractor {
             pitchHz: pitch.hz,
             pitchConfidence: pitch.confidence,
             harmonicity: harmonic.harmonicity,
-            partials: harmonic.partials
+            partials: harmonic.partials,
+            spectralFlux: voice.cue.flux,
+            spectralFlatness: voice.cue.flatness,
+            formantContrast: voice.cue.formantContrast,
+            bandEntropy: voice.cue.bandEntropy,
+            speech: voice.speech,
+            bands: SpectralTrace.bands(from: logMel),
+            liveHarmonicity: liveHarmonic.harmonicity,
+            livePartials: liveHarmonic.partials
         )
     }
 

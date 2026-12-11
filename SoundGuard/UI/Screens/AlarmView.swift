@@ -13,34 +13,40 @@ struct AlarmView: View {
             ZStack {
                 NeonBackground(pulse: !acknowledged)
                 VStack(spacing: 18) {
-                    Text(acknowledged ? "ACKNOWLEDGED" : "TARGET DETECTED")
-                        .font(.system(size: 18, weight: .heavy, design: .monospaced))
-                        .tracking(4)
-                        .foregroundStyle(acknowledged ? SGTheme.cyan : SGTheme.red)
-                        .shadow(color: SGTheme.red.opacity(acknowledged ? 0 : 0.9), radius: 12)
-                        .padding(.top, 28)
+                    ScrollView {
+                        VStack(spacing: 18) {
+                            Text(acknowledged ? "ACKNOWLEDGED" : "TARGET DETECTED")
+                                .font(.system(size: 18, weight: .heavy, design: .monospaced))
+                                .tracking(4)
+                                .foregroundStyle(acknowledged ? SGTheme.cyan : SGTheme.red)
+                                .shadow(color: SGTheme.red.opacity(acknowledged ? 0 : 0.9), radius: 12)
+                                .padding(.top, 28)
 
-                    Text(snapshot?.soundName ?? "UNKNOWN")
-                        .font(.system(size: 34, weight: .heavy, design: .monospaced))
-                        .foregroundStyle(SGTheme.text)
-                        .multilineTextAlignment(.center)
+                            Text(snapshot?.soundName ?? "UNKNOWN")
+                                .font(.system(size: 34, weight: .heavy, design: .monospaced))
+                                .foregroundStyle(SGTheme.text)
+                                .multilineTextAlignment(.center)
 
-                    VStack(spacing: 10) {
-                        metric("FIRST LOCK", Self.stamp.string(from: snapshot?.detectedAt ?? Date()))
-                        metric("ELAPSED", format(elapsed))
-                        metric("CONFIDENCE", String(format: "%.0f%%", (snapshot?.confidence ?? 0) * 100))
-                        metric("STATE", model.coordinator.phase.codeName)
+                            if let id = snapshot?.id {
+                                ProofPhoto(id: id, maxHeight: 280)
+                            }
+
+                            VStack(spacing: 10) {
+                                metric("FIRST LOCK", Self.stamp.string(from: snapshot?.detectedAt ?? Date()))
+                                metric("ELAPSED", format(elapsed))
+                                metric("CONFIDENCE", String(format: "%.0f%%", (snapshot?.confidence ?? 0) * 100))
+                                metric("STATE", model.coordinator.phase.codeName)
+                            }
+                            .padding(16)
+                            .neonPanel(acknowledged ? SGTheme.cyan : SGTheme.red)
+
+                            Text(alarmCopy)
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.dim)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 8)
+                        }
                     }
-                    .padding(16)
-                    .neonPanel(acknowledged ? SGTheme.cyan : SGTheme.red)
-
-                    Text(alarmCopy)
-                        .font(SGTheme.micro)
-                        .foregroundStyle(SGTheme.dim)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 8)
-
-                    Spacer()
 
                     if acknowledged {
                         NeonButton(title: "RESET LISTENING", color: SGTheme.cyan) {
@@ -121,4 +127,36 @@ struct AlarmView: View {
         formatter.dateFormat = "HH:mm:ss"
         return formatter
     }()
+}
+
+/// Photo saved when a camera match latched. Sound alarms have no file, so the view stays empty.
+struct ProofPhoto: View {
+    var id: UUID
+    var maxHeight: CGFloat = 180
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                VStack(alignment: .leading, spacing: 6) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: maxHeight)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(SGTheme.cyan.opacity(0.85), lineWidth: 1)
+                        )
+                        .accessibilityLabel("Object seen at detection")
+                    Text("OBJECT AT DETECTION")
+                        .font(SGTheme.micro)
+                        .foregroundStyle(SGTheme.dim)
+                }
+            }
+        }
+        .task(id: id) {
+            image = UIImage(contentsOfFile: AlarmProofStore.url(for: id).path)
+        }
+    }
 }

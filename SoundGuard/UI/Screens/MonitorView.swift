@@ -20,6 +20,30 @@ struct MonitorView: View {
                     .font(SGTheme.micro)
                     .tracking(3)
                     .foregroundStyle(SGTheme.dim)
+                if model.coordinator.hearingVoice, phase == .monitoring, !model.settings.listenKinds.contains(.voice) {
+                    Text("VOICE IGNORED")
+                        .font(SGTheme.micro)
+                        .tracking(2)
+                        .foregroundStyle(SGTheme.magenta)
+                }
+                if model.settings.speechLogEnabled, phase == .monitoring {
+                    Text("SPEECH LOG")
+                        .font(SGTheme.micro)
+                        .tracking(2)
+                        .foregroundStyle(SGTheme.cyan)
+                }
+                if let listenLine {
+                    Text(listenLine)
+                        .font(SGTheme.micro)
+                        .tracking(2)
+                        .foregroundStyle(SGTheme.dim)
+                }
+                if let cloudLine {
+                    Text(cloudLine)
+                        .font(SGTheme.micro)
+                        .tracking(2)
+                        .foregroundStyle(SGTheme.cyan)
+                }
                 if let quietLine {
                     Text(quietLine)
                         .font(SGTheme.micro)
@@ -135,6 +159,21 @@ struct MonitorView: View {
         case .acknowledged: return "ALARM ACKNOWLEDGED"
         case .resetting: return "RESETTING"
         }
+    }
+
+    private var listenLine: String? {
+        let kinds = model.settings.listenKinds
+        if kinds == SoundKind.listenDefault { return nil }
+        if kinds.isEmpty { return "LISTEN NONE" }
+        let names = SoundKind.allCases.filter { kinds.contains($0) }.map(\.title).joined(separator: " ")
+        return "LISTEN \(names)"
+    }
+
+    private var cloudLine: String? {
+        guard model.settings.cloudReviewEnabled else { return nil }
+        let waiting = model.coordinator.cloudPending
+        if waiting > 0 { return "CLOUD REVIEW · \(waiting) WAITING" }
+        return "CLOUD REVIEW"
     }
 
     private var quietLine: String? {

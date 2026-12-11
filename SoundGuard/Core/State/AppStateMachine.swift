@@ -8,6 +8,8 @@ enum AppEvent: Equatable {
     case captureStarted
     case captureFailed(String)
     case targetDetected(AlarmSnapshot)
+    case visualDetected(AlarmSnapshot)
+    case cloudDetected(AlarmSnapshot)
     case acknowledgeTapped
     case resetTapped
     case resetCompleted
@@ -38,6 +40,9 @@ struct AppMachineState: Equatable {
     var resumeAfterInterrupt: Bool = true
     var activeAlarm: AlarmSnapshot?
     var lastError: String?
+    /// False when the alarm came from the camera while the microphone was not armed.
+    /// Reset then stays idle instead of opening the mic.
+    var listeningBeforeAlarm: Bool = true
 }
 
 struct AppStateMachine {
@@ -108,11 +113,31 @@ struct AppStateMachine {
             return [.leaveStandby, .stopCapture]
 
         case (.monitoring, .targetDetected(let snapshot)):
-            state.phase = .alarming
-            state.activeAlarm = snapshot
-            return [.stopCapture, .startAlarm(snapshot), .persistDetection(snapshot)]
+            state.listeningBeforeAlarm = true
+            return latch(snapshot)
 
-        case (.alarming, .targetDetected), (.acknowledged, .targetDetected), (.resetting, .targetDetected):
+        case (.idle, .visualDetected(let snapshot)),
+             (.permissionDenied, .visualDetected(let snapshot)):
+            state.listeningBeforeAlarm = false
+            return latch(snapshot)
+
+        case (.monitoring, .visualDetected(let snapshot)),
+             (.outsideWindow, .visualDetected(let snapshot)),
+             (.interrupted, .visualDetected(let snapshot)):
+            state.listeningBeforeAlarm = true
+            return latch(snapshot)
+
+        case (.idle, .cloudDetected(let snapshot)),
+             (.monitoring, .cloudDetected(let snapshot)),
+             (.outsideWindow, .cloudDetected(let snapshot)),
+             (.interrupted, .cloudDetected(let snapshot)),
+             (.permissionDenied, .cloudDetected(let snapshot)):
+            state.listeningBeforeAlarm = true
+            return latch(snapshot)
+
+        case (.alarming, .targetDetected), (.acknowledged, .targetDetected), (.resetting, .targetDetected),
+             (.alarming, .visualDetected), (.acknowledged, .visualDetected), (.resetting, .visualDetected),
+             (.alarming, .cloudDetected), (.acknowledged, .cloudDetected), (.resetting, .cloudDetected):
             return []
 
         case (.alarming, .acknowledgeTapped):
@@ -135,7 +160,9 @@ struct AppStateMachine {
 
         case (.resetting, .resetCompleted):
             state.activeAlarm = nil
-            if state.resumeAfterReset {
+            let resumeListening = state.resumeAfterReset && state.listeningBeforeAlarm
+            state.listeningBeforeAlarm = true
+            if resumeListening {
                 state.phase = .monitoring
                 return [.startCapture]
             }
@@ -177,5 +204,12 @@ struct AppStateMachine {
         default:
             return []
         }
+    }
+
+    private mutating func latch(_ snapshot: AlarmSnapshot) -> [AppCommand] {
+        state.phase = .alarming
+        state.activeAlarm = snapshot
+        state.lastError = nil
+        return [.stopCapture, .startAlarm(snapshot), .persistDetection(snapshot)]
     }
 }

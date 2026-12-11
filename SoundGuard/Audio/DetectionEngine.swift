@@ -6,6 +6,8 @@ final class DetectionEngine {
     var referenceDuration: TimeInterval = 0.4
     var templatePartials: [Float] = []
     var templateHarmonicity: Float = 0
+    /// Kinds that may alarm. Empty listens for nothing. Voice is the only way speech can count.
+    var allowedKinds: Set<SoundKind> = SoundKind.listenDefault
     private var hits = 0
     private var misses = 0
     private var sawStrong = false
@@ -13,6 +15,7 @@ final class DetectionEngine {
     private var latched = false
     private var lastFire: TimeInterval = -1_000
     private var peakConfidence: Float = 0
+    private var dropoutRun = 0
     private var burstGate = IsolatedBurstGate()
 
     /// A frame this close to the reference is the target, not a borderline spike.
@@ -27,6 +30,7 @@ final class DetectionEngine {
         misses = 0
         sawStrong = false
         peakConfidence = 0
+        dropoutRun = 0
         noiseFloor = 4e-4
         burstGate.reset()
     }
@@ -37,25 +41,50 @@ final class DetectionEngine {
         misses = 0
         sawStrong = false
         peakConfidence = 0
+        dropoutRun = 0
         lastFire = -1_000
         burstGate.reset()
     }
 
     func process(_ score: MatchScore) -> DetectionResult? {
-        if score.similarity < parameters.similarityThreshold * 0.55 {
+        // A pitched beep often loses pitch lock for a frame in a real room.
+        // That frame is not a miss: wiping the streak was dropping true alarms.
+        if score.pitchDropout {
+            dropoutRun += 1
+            if dropoutRun >= 4 {
+                clearStreak()
+            }
+            return nil
+        }
+        dropoutRun = 0
+        let blocked = !listens(to: score)
+        if !blocked, score.similarity < parameters.similarityThreshold * 0.55 {
             noiseFloor = (1 - parameters.noiseAdapt) * noiseFloor + parameters.noiseAdapt * score.energy
         }
 
         guard !latched else { return nil }
+        if blocked {
+            clearStreak()
+        }
         switch mode {
         case .sustained:
-            return sustained(score)
+            return sustained(score, blocked: blocked)
         case .single, .harmonic:
-            return isolated(score)
+            return isolated(score, blocked: blocked)
         }
     }
 
-    private func sustained(_ score: MatchScore) -> DetectionResult? {
+    /// Speech stays out unless voice is selected. Any other label has to be selected too.
+    /// A quiet frame has no label and is not a kind decision, unless nothing is selected.
+    private func listens(to score: MatchScore) -> Bool {
+        if allowedKinds.isEmpty { return false }
+        if score.speech { return allowedKinds.contains(.voice) }
+        guard let kind = score.kind else { return true }
+        return allowedKinds.contains(kind)
+    }
+
+    private func sustained(_ score: MatchScore, blocked: Bool) -> DetectionResult? {
+        if blocked { return nil }
         let strong = score.similarity >= max(parameters.similarityThreshold, Self.strongSimilarity)
         // The on-screen SIM is the best frame. Room noise was also blocking that frame
         // unless it was several times louder than the floor, so 99% never latched.
@@ -87,10 +116,10 @@ final class DetectionEngine {
         return DetectionResult(confidence: confidence, timestamp: score.timestamp)
     }
 
-    private func isolated(_ score: MatchScore) -> DetectionResult? {
+    private func isolated(_ score: MatchScore, blocked: Bool) -> DetectionResult? {
         let minDuration = 0.10
         let maxDuration = min(2.2, max(0.65, referenceDuration * 1.8))
-        let decision = isolatedDecision(score)
+        let decision = isolatedDecision(score, blocked: blocked)
         guard let fired = burstGate.consume(
             time: score.timestamp,
             hot: decision.hot,
@@ -106,8 +135,8 @@ final class DetectionEngine {
         return DetectionResult(confidence: Double(fired.confidence), timestamp: fired.time)
     }
 
-    private func isolatedDecision(_ score: MatchScore) -> (hot: Bool, peak: Float, shape: Float, peakNeeded: Float, shapeNeeded: Float) {
-        let energyOK = score.energy >= parameters.minEnergy
+    private func isolatedDecision(_ score: MatchScore, blocked: Bool) -> (hot: Bool, peak: Float, shape: Float, peakNeeded: Float, shapeNeeded: Float) {
+        let energyOK = score.energy >= parameters.minEnergy && !blocked
         switch mode {
         case .single:
             let precise = min(0.97, max(parameters.similarityThreshold, 0.86))
@@ -121,8 +150,10 @@ final class DetectionEngine {
         case .harmonic:
             let shape = HarmonicProfile.shapeScore(score.partials, templatePartials)
             let usable = templateHarmonicity >= 0.22 && !templatePartials.isEmpty
+            // The overtone stack is not enough. The clip's own model has to agree.
+            let learned = score.similarity >= 0.70
             return (
-                usable && energyOK && score.harmonicity >= 0.30 && shape >= 0.72,
+                usable && energyOK && learned && score.harmonicity >= 0.30 && shape >= 0.72,
                 shape,
                 shape,
                 0.78,
@@ -138,6 +169,7 @@ final class DetectionEngine {
         misses = 0
         sawStrong = false
         peakConfidence = 0
+        dropoutRun = 0
     }
 }
 

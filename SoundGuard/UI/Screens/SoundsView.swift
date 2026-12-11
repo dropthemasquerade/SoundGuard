@@ -7,6 +7,7 @@ struct SoundsView: View {
     @State private var showRecord = false
     @State private var showImporter = false
     @State private var capturePreset: NotificationPreset?
+    @State private var shareItem: SharedAudio?
 
     var body: some View {
         ZStack {
@@ -76,6 +77,9 @@ struct SoundsView: View {
                 }
             )
             .environment(model)
+        }
+        .sheet(item: $shareItem) { item in
+            ActivityShareSheet(url: item.url)
         }
         .fileImporter(
             isPresented: $showImporter,
@@ -164,30 +168,42 @@ struct SoundsView: View {
                         .foregroundStyle(SGTheme.dim)
                 }
                 Spacer()
-                if sound.isActive {
-                    Text("ACTIVE")
-                        .font(SGTheme.micro)
-                        .foregroundStyle(SGTheme.bg)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(SGTheme.cyan, in: Capsule())
-                }
             }
             HStack(spacing: 8) {
-                Button(model.previewingID == sound.id ? "STOP" : "PLAY") {
-                    if model.previewingID == sound.id {
+                let playing = model.previewingID == sound.id
+                IconActionButton(
+                    systemName: playing ? "stop.fill" : "play.fill",
+                    label: playing ? "Stop" : "Play",
+                    color: SGTheme.cyan,
+                    filled: playing
+                ) {
+                    if playing {
                         model.stopPreview()
                     } else {
                         model.preview(sound)
                     }
                 }
-                Button("EDIT") { model.stageExisting(sound) }
-                Button("ARM THIS") { model.activate(sound) }
-                Spacer()
-                Button("DELETE", role: .destructive) { model.delete(sound) }
+                IconActionButton(systemName: "slider.horizontal.3", label: "Edit", color: SGTheme.blue) {
+                    model.stageExisting(sound)
+                }
+                IconActionButton(
+                    systemName: "scope",
+                    label: sound.isActive ? "Armed" : "Arm",
+                    color: SGTheme.cyan,
+                    filled: sound.isActive
+                ) {
+                    model.activate(sound)
+                }
+                Spacer(minLength: 0)
+                IconActionButton(systemName: "square.and.arrow.up", label: "Export", color: SGTheme.magenta) {
+                    if let url = model.exportURL(for: sound) {
+                        shareItem = SharedAudio(url: url)
+                    }
+                }
+                IconActionButton(systemName: "trash", label: "Delete", color: SGTheme.red) {
+                    model.delete(sound)
+                }
             }
-            .font(SGTheme.micro)
-            .foregroundStyle(SGTheme.cyan)
         }
         .padding(14)
         .neonPanel(sound.isActive ? SGTheme.cyan : SGTheme.blue)

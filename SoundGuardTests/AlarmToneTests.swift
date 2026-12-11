@@ -36,4 +36,15 @@ final class AlarmToneTests: XCTestCase {
         TriggerClipStore.delete(id)
         XCTAssertFalse(TriggerClipStore.exists(id))
     }
+
+    func testAlarmProofRoundTrip() {
+        let id = UUID()
+        defer { AlarmProofStore.delete(id) }
+        AlarmProofStore.save(Data(), id: id)
+        XCTAssertFalse(AlarmProofStore.exists(id))
+        AlarmProofStore.save(Data([0xFF, 0xD8, 0xFF]), id: id)
+        XCTAssertTrue(AlarmProofStore.exists(id))
+        AlarmProofStore.delete(id)
+        XCTAssertFalse(AlarmProofStore.exists(id))
+    }
 }

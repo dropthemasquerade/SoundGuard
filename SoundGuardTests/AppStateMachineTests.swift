@@ -22,6 +22,19 @@ final class AppStateMachineTests: XCTestCase {
         XCTAssertEqual(machine.state.phase, .alarming)
     }
 
+    func testVisualAlarmFromIdleDoesNotOpenTheMicrophone() {
+        var machine = AppStateMachine()
+        machine.setResumeFlags(afterReset: true, afterInterrupt: true)
+        let snap = AlarmSnapshot(id: UUID(), soundName: "KEYS", detectedAt: Date(), confidence: 0.84)
+        let fired = machine.handle(.visualDetected(snap))
+        XCTAssertEqual(machine.state.phase, .alarming)
+        XCTAssertTrue(fired.contains(.startAlarm(snap)))
+        _ = machine.handle(.acknowledgeTapped)
+        _ = machine.handle(.resetTapped)
+        XCTAssertEqual(machine.handle(.resetCompleted), [.leaveStandby, .stopCapture])
+        XCTAssertEqual(machine.state.phase, .idle)
+    }
+
     func testAcknowledgeThenResetResumesWhenConfigured() {
         var machine = AppStateMachine()
         machine.setResumeFlags(afterReset: true, afterInterrupt: true)
@@ -125,6 +138,35 @@ final class AppStateMachineTests: XCTestCase {
         XCTAssertEqual(machine.handle(.targetDetected(snap)), [])
         XCTAssertEqual(machine.state.phase, .outsideWindow)
         XCTAssertNil(machine.state.activeAlarm)
+    }
+
+    func testVisualAlarmDuringMonitoringResumesTheMicrophone() {
+        var machine = AppStateMachine()
+        machine.setResumeFlags(afterReset: true, afterInterrupt: true)
+        _ = machine.handle(.permissionGranted)
+        let snap = AlarmSnapshot(id: UUID(), soundName: "MUG", detectedAt: Date(), confidence: 0.86)
+        let fired = machine.handle(.visualDetected(snap))
+        XCTAssertEqual(machine.state.phase, .alarming)
+        XCTAssertTrue(fired.contains(.stopCapture))
+        _ = machine.handle(.acknowledgeTapped)
+        _ = machine.handle(.resetTapped)
+        XCTAssertEqual(machine.handle(.resetCompleted), [.startCapture])
+        XCTAssertEqual(machine.state.phase, .monitoring)
+    }
+
+    func testVisualAlarmOutsideTheWindowStillLatches() {
+        var machine = AppStateMachine()
+        machine.setResumeFlags(afterReset: true, afterInterrupt: true)
+        _ = machine.handle(.permissionGranted)
+        _ = machine.handle(.windowClosed)
+        let snap = AlarmSnapshot(id: UUID(), soundName: "KEYS", detectedAt: Date(), confidence: 0.81)
+        let fired = machine.handle(.visualDetected(snap))
+        XCTAssertEqual(machine.state.phase, .alarming)
+        XCTAssertTrue(fired.contains(.startAlarm(snap)))
+        _ = machine.handle(.acknowledgeTapped)
+        _ = machine.handle(.resetTapped)
+        XCTAssertEqual(machine.handle(.resetCompleted), [.startCapture])
+        XCTAssertEqual(machine.state.phase, .monitoring)
     }
 
     func testWindowDoesNotClearALatchedAlarm() {

@@ -12,6 +12,7 @@ final class AppModel {
     let settings: SettingsStore
     let references: ReferenceAudioService
     let coordinator: MonitoringCoordinator
+    let vision: VisualWatch
 
     var sounds: [ReferenceSound] = []
     var eventLog: [AlarmEvent] = []
@@ -39,7 +40,15 @@ final class AppModel {
         self.events = events
         self.settings = settings
         self.references = references
-        self.coordinator = MonitoringCoordinator(events: events, settings: settings, references: references)
+        let coordinator = MonitoringCoordinator(events: events, settings: settings, references: references)
+        let vision = VisualWatch()
+        self.coordinator = coordinator
+        self.vision = vision
+        vision.matchThreshold = Float(settings.visualSimilarityThreshold)
+        vision.onAlarm = { [weak coordinator] name, confidence, proof in
+            coordinator?.reportVisualDetection(name: name, confidence: confidence, proof: proof)
+        }
+        vision.load()
         refresh()
         coordinator.prepare()
     }
@@ -75,6 +84,7 @@ final class AppModel {
 
     /// Ends the alarm and leaves listening off so the target can be changed.
     func stopAlarm() {
+        vision.disarm()
         coordinator.stopListening()
         refresh()
     }
@@ -100,6 +110,27 @@ final class AppModel {
 
     func preview(_ sound: ReferenceSound) {
         play(url: references.fileURL(for: sound.fileName), soundID: sound.id, tone: nil)
+    }
+
+    /// WAV copy of a saved target for the share sheet.
+    func exportURL(for sound: ReferenceSound) -> URL? {
+        do {
+            return try references.exportWav(storedFile: sound.fileName, displayName: sound.name)
+        } catch {
+            banner = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// WAV copy of samples already in memory, such as the open editor.
+    func exportURL(samples: [Float], name: String) -> URL? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            return try references.writeExportWav(samples: samples, displayName: trimmed.isEmpty ? "sample" : trimmed)
+        } catch {
+            banner = error.localizedDescription
+            return nil
+        }
     }
 
     func playTrigger(id: UUID) {
@@ -336,6 +367,7 @@ final class AppModel {
     func clearHistory() {
         stopPreview()
         TriggerClipStore.deleteAll()
+        AlarmProofStore.deleteAll()
         try? events.clearEvents()
         refresh()
     }
@@ -344,12 +376,28 @@ final class AppModel {
         coordinator.reloadTarget()
     }
 
+    func applyListenKinds() {
+        coordinator.applyListenKinds()
+    }
+
+    func applySpeechLog() {
+        coordinator.applySpeechLog()
+    }
+
+    func clearSpeechLogs() {
+        coordinator.clearSpeechLogs()
+    }
+
     func applySchedule() {
         coordinator.refreshSchedule()
     }
 
     func applyQuietSettings() {
         coordinator.refreshQuietMode()
+    }
+
+    func applyCloudReview() {
+        coordinator.applyCloudReview()
     }
 
     private func tickRecording() {

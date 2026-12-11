@@ -12,6 +12,8 @@ struct RootView: View {
             TabView {
                 MonitorView()
                     .tabItem { Label("LISTEN", systemImage: "waveform") }
+                LookView()
+                    .tabItem { Label("LOOK", systemImage: "viewfinder") }
                 SoundsView()
                     .tabItem { Label("TARGETS", systemImage: "dot.radiowaves.left.and.right") }
                 EventsView()

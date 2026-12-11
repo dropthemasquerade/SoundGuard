@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 import UserNotifications
 
 final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
@@ -48,7 +49,12 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         for index in 0..<12 {
             let content = UNMutableNotificationContent()
             content.title = "SOUNDGUARD ALARM"
-            content.body = "\(snapshot.soundName) detected. Unlock and open SoundGuard to acknowledge. The alarm stays on until you do."
+            var body = "\(snapshot.soundName) detected. Unlock and open SoundGuard to acknowledge. The alarm stays on until you do."
+            if let attachment = proofAttachment(id: snapshot.id, index: index) {
+                content.attachments = [attachment]
+                body += " The photo shows the object at detection."
+            }
+            content.body = body
             content.sound = .default
             content.categoryIdentifier = Self.category
             content.interruptionLevel = .timeSensitive
@@ -67,5 +73,26 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     func cancelAll() {
         center.removeAllPendingNotificationRequests()
         center.removeAllDeliveredNotifications()
+    }
+
+    /// Attachment init moves its file. Copy first so the event log still has the original.
+    private func proofAttachment(id: UUID, index: Int) -> UNNotificationAttachment? {
+        let source = AlarmProofStore.url(for: id)
+        guard AlarmProofStore.exists(id) else { return nil }
+        let copy = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sg-proof-\(id.uuidString)-\(index).jpg")
+        do {
+            if FileManager.default.fileExists(atPath: copy.path) {
+                try FileManager.default.removeItem(at: copy)
+            }
+            try FileManager.default.copyItem(at: source, to: copy)
+            return try UNNotificationAttachment(
+                identifier: "proof-\(index)",
+                url: copy,
+                options: [UNNotificationAttachmentOptionsTypeHintKey: UTType.jpeg.identifier]
+            )
+        } catch {
+            return nil
+        }
     }
 }

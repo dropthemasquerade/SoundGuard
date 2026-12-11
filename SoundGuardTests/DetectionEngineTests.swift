@@ -80,6 +80,38 @@ final class DetectionEngineTests: XCTestCase {
         XCTAssertNotNil(engine.process(MatchScore(similarity: 0.97, energy: 0.05, timestamp: 1.02)))
     }
 
+    func testPitchDropoutDoesNotWipeAStrongStreak() {
+        let engine = DetectionEngine(parameters: DetectionParameters(
+            similarityThreshold: 0.8,
+            consecutiveHits: 4,
+            energyRatio: 1,
+            minEnergy: 0.001,
+            cooldown: 0,
+            noiseAdapt: 0.05
+        ))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.99, energy: 0.05, timestamp: 1)))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0, energy: 0.05, timestamp: 1.01, pitchDropout: true)))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0, energy: 0.05, timestamp: 1.02, pitchDropout: true)))
+        XCTAssertNotNil(engine.process(MatchScore(similarity: 0.97, energy: 0.05, timestamp: 1.03)))
+    }
+
+    func testARunOfPitchDropoutsClearsTheStreak() {
+        let engine = DetectionEngine(parameters: DetectionParameters(
+            similarityThreshold: 0.8,
+            consecutiveHits: 3,
+            energyRatio: 1,
+            minEnergy: 0.001,
+            cooldown: 0,
+            noiseAdapt: 0.05
+        ))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.99, energy: 0.05, timestamp: 1)))
+        for index in 0..<4 {
+            XCTAssertNil(engine.process(MatchScore(similarity: 0, energy: 0.05, timestamp: 1.1 + Double(index) * 0.01, pitchDropout: true)))
+        }
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.99, energy: 0.05, timestamp: 2)))
+        XCTAssertNotNil(engine.process(MatchScore(similarity: 0.99, energy: 0.05, timestamp: 2.01)))
+    }
+
     func testBorderlineMatchStillNeedsEveryHit() {
         let engine = DetectionEngine(parameters: DetectionParameters(
             similarityThreshold: 0.78,
@@ -109,6 +141,157 @@ final class DetectionEngineTests: XCTestCase {
         XCTAssertNil(engine.process(MatchScore(similarity: 0.9, energy: 0.2, timestamp: 1.2)))
         XCTAssertNil(engine.process(MatchScore(similarity: 0.9, energy: 0.2, timestamp: 1.3)))
         XCTAssertNotNil(engine.process(MatchScore(similarity: 0.9, energy: 0.2, timestamp: 1.4)))
+    }
+
+    func testSelectedVoiceCanAlarm() {
+        let engine = DetectionEngine(parameters: DetectionParameters(
+            similarityThreshold: 0.7,
+            consecutiveHits: 2,
+            energyRatio: 1,
+            minEnergy: 0.001,
+            cooldown: 0,
+            noiseAdapt: 0.05
+        ))
+        engine.allowedKinds = [.voice]
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.99, energy: 0.2, timestamp: 1, speech: true, kind: .mechanical)))
+        XCTAssertNotNil(engine.process(MatchScore(similarity: 0.99, energy: 0.2, timestamp: 1.05, speech: true, kind: .mechanical)))
+    }
+
+    func testUnselectedKindDoesNotAlarm() {
+        let engine = DetectionEngine(parameters: DetectionParameters(
+            similarityThreshold: 0.7,
+            consecutiveHits: 2,
+            energyRatio: 1,
+            minEnergy: 0.001,
+            cooldown: 0,
+            noiseAdapt: 0.05
+        ))
+        engine.allowedKinds = [.electronic]
+        for index in 0..<8 {
+            XCTAssertNil(engine.process(MatchScore(
+                similarity: 0.99,
+                energy: 0.2,
+                timestamp: Double(index) * 0.05,
+                kind: .mechanical
+            )))
+        }
+    }
+
+    func testUnselectedKindClearsAPartialStreak() {
+        let engine = DetectionEngine(parameters: DetectionParameters(
+            similarityThreshold: 0.8,
+            consecutiveHits: 4,
+            energyRatio: 1,
+            minEnergy: 0.001,
+            cooldown: 0,
+            noiseAdapt: 0.05
+        ))
+        engine.allowedKinds = [.electronic]
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.9, energy: 0.05, timestamp: 1, kind: .electronic)))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.9, energy: 0.05, timestamp: 1.01, kind: .electronic)))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.99, energy: 0.05, timestamp: 1.02, kind: .mechanical)))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.9, energy: 0.05, timestamp: 1.03, kind: .electronic)))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.9, energy: 0.05, timestamp: 1.04, kind: .electronic)))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.9, energy: 0.05, timestamp: 1.05, kind: .electronic)))
+        XCTAssertNotNil(engine.process(MatchScore(similarity: 0.9, energy: 0.05, timestamp: 1.06, kind: .electronic)))
+    }
+
+    func testEmptyListenSetDoesNotAlarm() {
+        let engine = DetectionEngine(parameters: DetectionParameters(
+            similarityThreshold: 0.7,
+            consecutiveHits: 2,
+            energyRatio: 1,
+            minEnergy: 0.001,
+            cooldown: 0,
+            noiseAdapt: 0.05
+        ))
+        engine.allowedKinds = []
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.99, energy: 0.2, timestamp: 1, kind: .electronic)))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.99, energy: 0.2, timestamp: 1.05)))
+    }
+
+    func testSpeechStaysBlockedWhenVoiceIsOff() {
+        let engine = DetectionEngine(parameters: DetectionParameters(
+            similarityThreshold: 0.7,
+            consecutiveHits: 2,
+            energyRatio: 1,
+            minEnergy: 0.001,
+            cooldown: 0,
+            noiseAdapt: 0.05
+        ))
+        engine.allowedKinds = [.electronic]
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.99, energy: 0.2, timestamp: 1, speech: true, kind: .electronic)))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.99, energy: 0.2, timestamp: 1.05, speech: true, kind: .voice)))
+    }
+
+    func testSpeechNeverAlarms() {
+        let engine = DetectionEngine(parameters: DetectionParameters(
+            similarityThreshold: 0.7,
+            consecutiveHits: 2,
+            energyRatio: 1,
+            minEnergy: 0.001,
+            cooldown: 0,
+            noiseAdapt: 0.05
+        ))
+        for index in 0..<8 {
+            XCTAssertNil(engine.process(MatchScore(
+                similarity: 0.99,
+                energy: 0.2,
+                timestamp: Double(index) * 0.05,
+                speech: true
+            )))
+        }
+    }
+
+    func testSpeechClearsAPartialStreak() {
+        let engine = DetectionEngine(parameters: DetectionParameters(
+            similarityThreshold: 0.8,
+            consecutiveHits: 4,
+            energyRatio: 1,
+            minEnergy: 0.001,
+            cooldown: 0,
+            noiseAdapt: 0.05
+        ))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.9, energy: 0.05, timestamp: 1)))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.9, energy: 0.05, timestamp: 1.01)))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.99, energy: 0.05, timestamp: 1.02, speech: true)))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.9, energy: 0.05, timestamp: 1.03)))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.9, energy: 0.05, timestamp: 1.04)))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.9, energy: 0.05, timestamp: 1.05)))
+        XCTAssertNotNil(engine.process(MatchScore(similarity: 0.9, energy: 0.05, timestamp: 1.06)))
+    }
+
+    func testSingleModeHearsVoiceWhenSelected() {
+        let engine = singleEngine()
+        engine.allowedKinds = [.voice]
+        XCTAssertNil(feed(engine, similarity: 0.1, from: 0, to: 4.0, step: 0.05))
+        XCTAssertNil(feed(engine, similarity: 0.96, speech: true, kind: .voice, from: 4.05, to: 4.40, step: 0.02))
+        XCTAssertNil(feed(engine, similarity: 0.1, from: 4.42, to: 4.90, step: 0.02))
+        let fired = feed(engine, similarity: 0.1, from: 4.92, to: 5.40, step: 0.02)
+        XCTAssertNotNil(fired)
+    }
+
+    func testSingleModeIgnoresSpeech() {
+        let engine = singleEngine()
+        XCTAssertNil(feed(engine, similarity: 0.1, from: 0, to: 4.0, step: 0.05))
+        XCTAssertNil(feed(engine, similarity: 0.96, speech: true, from: 4.05, to: 4.40, step: 0.02))
+        XCTAssertNil(feed(engine, similarity: 0.1, from: 4.42, to: 8.0, step: 0.05))
+    }
+
+    func testHarmonicModeIgnoresSpeech() {
+        let engine = harmonicEngine()
+        XCTAssertNil(feed(engine, similarity: 0.2, harmonicity: 0.05, partials: noisePartials, from: 0, to: 4.0, step: 0.05))
+        XCTAssertNil(feed(
+            engine,
+            similarity: 0.2,
+            harmonicity: 0.62,
+            partials: harmonicTone,
+            speech: true,
+            from: 4.05,
+            to: 4.40,
+            step: 0.02
+        ))
+        XCTAssertNil(feed(engine, similarity: 0.2, harmonicity: 0.05, partials: noisePartials, from: 4.42, to: 8.0, step: 0.05))
     }
 
     func testSingleModeIgnoresATwoFrameSpike() {
@@ -156,9 +339,16 @@ final class DetectionEngineTests: XCTestCase {
         let engine = harmonicEngine()
         let tone = harmonicTone
         XCTAssertNil(feed(engine, similarity: 0.2, harmonicity: 0.05, partials: noisePartials, from: 0, to: 4.0, step: 0.05))
-        XCTAssertNil(feed(engine, similarity: 0.2, harmonicity: 0.62, partials: tone, from: 4.05, to: 4.40, step: 0.02))
+        XCTAssertNil(feed(engine, similarity: 0.9, harmonicity: 0.62, partials: tone, from: 4.05, to: 4.40, step: 0.02))
         let fired = feed(engine, similarity: 0.2, harmonicity: 0.05, partials: noisePartials, from: 4.42, to: 5.4, step: 0.02)
         XCTAssertNotNil(fired)
+    }
+
+    func testHarmonicModeIgnoresTheStackWhenTheModelDisagrees() {
+        let engine = harmonicEngine()
+        XCTAssertNil(feed(engine, similarity: 0.2, harmonicity: 0.05, partials: noisePartials, from: 0, to: 4.0, step: 0.05))
+        XCTAssertNil(feed(engine, similarity: 0.4, harmonicity: 0.8, partials: harmonicTone, from: 4.05, to: 4.5, step: 0.02))
+        XCTAssertNil(feed(engine, similarity: 0.2, harmonicity: 0.05, partials: noisePartials, from: 4.52, to: 8.0, step: 0.05))
     }
 
     func testHarmonicModeIgnoresTheWrongStackAndNoise() {
@@ -202,6 +392,8 @@ final class DetectionEngineTests: XCTestCase {
         energy: Float = 0.05,
         harmonicity: Float = 0,
         partials: [Float] = [],
+        speech: Bool = false,
+        kind: SoundKind? = nil,
         from: Double,
         to: Double,
         step: Double
@@ -214,7 +406,9 @@ final class DetectionEngineTests: XCTestCase {
                 energy: energy,
                 timestamp: time,
                 harmonicity: harmonicity,
-                partials: partials
+                partials: partials,
+                speech: speech,
+                kind: kind
             ))
             if fired == nil { fired = result }
             time += step

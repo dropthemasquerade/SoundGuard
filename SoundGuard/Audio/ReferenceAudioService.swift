@@ -126,6 +126,45 @@ final class ReferenceAudioService {
         try? fileManager.removeItem(at: url)
     }
 
+    /// A 16-bit WAV of a saved target, named for sharing.
+    func exportWav(storedFile: String, displayName: String) throws -> URL {
+        let source = fileURL(for: storedFile)
+        guard fileManager.fileExists(atPath: source.path) else {
+            throw NSError(domain: "SoundGuard", code: 35, userInfo: [NSLocalizedDescriptionKey: "This recording is no longer on the device."])
+        }
+        let (samples, _) = try AudioFeatureExtractor.loadMono16k(url: source)
+        return try writeExportWav(samples: samples, displayName: displayName)
+    }
+
+    func writeExportWav(samples: [Float], displayName: String) throws -> URL {
+        guard !samples.isEmpty else {
+            throw NSError(domain: "SoundGuard", code: 36, userInfo: [NSLocalizedDescriptionKey: "This recording is empty."])
+        }
+        let url = fileManager.temporaryDirectory
+            .appendingPathComponent("SoundGuard-Export", isDirectory: true)
+            .appendingPathComponent(Self.exportFileName(displayName))
+        try WaveFile.write(samples: samples, to: url)
+        return url
+    }
+
+    static func exportFileName(_ name: String) -> String {
+        let forbidden = CharacterSet(charactersIn: "/\\:?%*|\"<>")
+        var cleaned = ""
+        for scalar in name.unicodeScalars {
+            if scalar.value < 32 || forbidden.contains(scalar) {
+                cleaned.append("-")
+            } else {
+                cleaned.unicodeScalars.append(scalar)
+            }
+        }
+        while cleaned.contains("  ") {
+            cleaned = cleaned.replacingOccurrences(of: "  ", with: " ")
+        }
+        let trimmed = cleaned.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".-")))
+        let base = trimmed.isEmpty ? "sample" : String(trimmed.prefix(60))
+        return base + ".wav"
+    }
+
     func replaceStoredFile(_ fileName: String, with source: URL) throws {
         let dest = fileURL(for: fileName)
         let temp = fileURL(for: fileName + ".editing")

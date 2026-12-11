@@ -57,6 +57,31 @@ final class SettingsStore {
     var quietModeBehaviorRaw: String {
         didSet { defaults.set(quietModeBehaviorRaw, forKey: Keys.quietBehavior) }
     }
+    var visualSimilarityThreshold: Double {
+        didSet { defaults.set(visualSimilarityThreshold, forKey: Keys.visualThreshold) }
+    }
+    var cloudReviewEnabled: Bool {
+        didSet { defaults.set(cloudReviewEnabled, forKey: Keys.cloudReview) }
+    }
+    var cloudReviewURL: String {
+        didSet { defaults.set(cloudReviewURL, forKey: Keys.cloudReviewURL) }
+    }
+    var cloudReviewToken: String {
+        didSet { defaults.set(cloudReviewToken, forKey: Keys.cloudReviewToken) }
+    }
+    var cloudDeviceID: String {
+        didSet { defaults.set(cloudDeviceID, forKey: Keys.cloudDevice) }
+    }
+    var speechLogEnabled: Bool {
+        didSet { defaults.set(speechLogEnabled, forKey: Keys.speechLog) }
+    }
+    var listenKindsRaw: String {
+        didSet { defaults.set(listenKindsRaw, forKey: Keys.listenKinds) }
+    }
+    var listenKinds: Set<SoundKind> {
+        get { SoundKind.parse(listenKindsRaw) }
+        set { listenKindsRaw = SoundKind.serialize(newValue) }
+    }
 
     var quietModeBehavior: QuietModeBehavior {
         get { QuietModeBehavior(rawValue: quietModeBehaviorRaw) ?? .resumeWhenPlaced }
@@ -95,6 +120,13 @@ final class SettingsStore {
         static let handheldHaptics = "sg.handheldHaptics"
         static let resumeDelay = "sg.resumeDelay"
         static let quietBehavior = "sg.quietBehavior"
+        static let visualThreshold = "sg.visualThreshold"
+        static let cloudReview = "sg.cloudReview"
+        static let cloudReviewURL = "sg.cloudReviewURL"
+        static let cloudReviewToken = "sg.cloudReviewToken"
+        static let cloudDevice = "sg.cloudDevice"
+        static let listenKinds = "sg.listenKinds"
+        static let speechLog = "sg.speechLog"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -115,6 +147,26 @@ final class SettingsStore {
         handheldQuietHapticsEnabled = defaults.object(forKey: Keys.handheldHaptics) as? Bool ?? false
         resumeDelaySeconds = defaults.object(forKey: Keys.resumeDelay) as? Double ?? 2
         quietModeBehaviorRaw = defaults.string(forKey: Keys.quietBehavior) ?? QuietModeBehavior.resumeWhenPlaced.rawValue
+        visualSimilarityThreshold = defaults.object(forKey: Keys.visualThreshold) as? Double ?? 0.70
+        cloudReviewEnabled = defaults.object(forKey: Keys.cloudReview) as? Bool ?? false
+        cloudReviewURL = defaults.string(forKey: Keys.cloudReviewURL) ?? ""
+        cloudReviewToken = defaults.string(forKey: Keys.cloudReviewToken) ?? ""
+        let storedDevice = defaults.string(forKey: Keys.cloudDevice) ?? ""
+        if storedDevice.isEmpty {
+            let created = UUID().uuidString
+            cloudDeviceID = created
+            defaults.set(created, forKey: Keys.cloudDevice)
+        } else {
+            cloudDeviceID = storedDevice
+        }
+        speechLogEnabled = defaults.object(forKey: Keys.speechLog) as? Bool ?? false
+        if let storedKinds = defaults.string(forKey: Keys.listenKinds) {
+            listenKindsRaw = storedKinds
+        } else {
+            let created = SoundKind.serialize(SoundKind.listenDefault)
+            listenKindsRaw = created
+            defaults.set(created, forKey: Keys.listenKinds)
+        }
     }
 
     func apply(to parameters: inout DetectionParameters) {

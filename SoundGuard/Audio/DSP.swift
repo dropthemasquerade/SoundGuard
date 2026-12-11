@@ -553,3 +553,234 @@ enum HarmonicProfile {
         return sorted[middle]
     }
 }
+
+struct SpeechCue {
+    var flux: Float
+    var flatness: Float
+    var formantContrast: Float
+    var bandEntropy: Float
+    var pitchHz: Float
+    var pitchConfidence: Float
+    var energy: Float
+}
+
+/// Live speech is not an alarm. A stable beep, siren, or noise floor is not speech.
+enum SpeechVeto {
+    static let minimumEnergy: Float = 0.006
+
+    static func measure(
+        power: [Float],
+        pitchHz: Float,
+        pitchConfidence: Float,
+        energy: Float,
+        previousBand: [Float]?
+    ) -> (cue: SpeechCue, band: [Float]) {
+        let band = SpeechSpectrum.normalizedBand(power)
+        let flux = SpeechSpectrum.spectralFlux(band, previous: previousBand)
+        let cue = SpeechCue(
+            flux: flux,
+            flatness: SpeechSpectrum.spectralFlatness(power),
+            formantContrast: SpeechSpectrum.formantContrast(power, fundamentalHz: pitchHz),
+            bandEntropy: SpeechSpectrum.bandEntropy(power),
+            pitchHz: pitchHz,
+            pitchConfidence: pitchConfidence,
+            energy: energy
+        )
+        return (cue, band)
+    }
+
+    /// One voiced frame: speech-range pitch plus a formant bump, not a pure tone or a sawtooth.
+    static func isVowel(_ cue: SpeechCue) -> Bool {
+        guard cue.energy >= minimumEnergy else { return false }
+        guard cue.pitchConfidence >= 0.5, cue.pitchHz >= 75, cue.pitchHz <= 450 else { return false }
+        guard cue.flatness < 0.35 else { return false }
+        return cue.formantContrast >= 0.70
+    }
+}
+
+/// Decides from the last few hundred milliseconds, including the current frame.
+final class SpeechTracker {
+    private var history: [SpeechCue] = []
+    private var previousBand: [Float]?
+    private let capacity = 40
+
+    func reset() {
+        history.removeAll(keepingCapacity: true)
+        previousBand = nil
+    }
+
+    func push(power: [Float], pitchHz: Float, pitchConfidence: Float, energy: Float) -> (speech: Bool, cue: SpeechCue) {
+        let measured = SpeechVeto.measure(
+            power: power,
+            pitchHz: pitchHz,
+            pitchConfidence: pitchConfidence,
+            energy: energy,
+            previousBand: previousBand
+        )
+        previousBand = measured.band
+        history.append(measured.cue)
+        if history.count > capacity {
+            history.removeFirst(history.count - capacity)
+        }
+        let speech = SpeechVeto.isVowel(measured.cue) || windowIsSpeech(history)
+        return (speech, measured.cue)
+    }
+
+    /// Intonation inside the voice range, or several hundred milliseconds of speech-shaped noise.
+    private func windowIsSpeech(_ cues: [SpeechCue]) -> Bool {
+        let loud = cues.filter { $0.energy >= SpeechVeto.minimumEnergy }
+        guard loud.count >= 18 else { return false }
+        let pitched = loud.filter { $0.pitchConfidence >= 0.5 && $0.pitchHz >= 75 && $0.pitchHz <= 450 }
+        let fraction = Float(pitched.count) / Float(loud.count)
+        if fraction >= 0.55, semitoneSpan(pitched) >= 2.2, median(pitched.map(\.formantContrast)) >= 0.4, median(loud.map(\.flux)) >= 0.05 {
+            return true
+        }
+        let flatness = median(loud.map(\.flatness))
+        let flux = median(loud.map(\.flux))
+        let entropy = median(loud.map(\.bandEntropy))
+        // Whisper and fricatives: noisy, speech-shaped, and moving. A fan or a sawtooth is not.
+        return fraction < 0.25 && flatness >= 0.15 && flatness <= 0.28 && flux >= 0.2 && entropy >= 1.15 && entropy <= 1.55
+    }
+
+    private func semitoneSpan(_ cues: [SpeechCue]) -> Float {
+        guard cues.count >= 4 else { return 0 }
+        let logs = cues.map { log2($0.pitchHz) }
+        guard let low = logs.min(), let high = logs.max() else { return 0 }
+        return (high - low) * 12
+    }
+
+    private func median(_ values: [Float]) -> Float {
+        guard !values.isEmpty else { return 0 }
+        let sorted = values.sorted()
+        let middle = sorted.count / 2
+        if sorted.count.isMultiple(of: 2) {
+            return 0.5 * (sorted[middle - 1] + sorted[middle])
+        }
+        return sorted[middle]
+    }
+}
+
+private enum SpeechSpectrum {
+    static let sampleRate: Float = 16_000
+    static let fftSize: Float = 512
+
+    static func normalizedBand(_ power: [Float]) -> [Float] {
+        let (start, end) = bandBins(lowHz: 80, highHz: 4_000, count: power.count)
+        guard end > start else { return [] }
+        var band = Array(power[start..<end])
+        var sum: Float = 0
+        vDSP_sve(band, 1, &sum, vDSP_Length(band.count))
+        guard sum > 1e-12 else { return band }
+        var scale = 1 / sum
+        vDSP_vsmul(band, 1, &scale, &band, 1, vDSP_Length(band.count))
+        return band
+    }
+
+    static func spectralFlux(_ band: [Float], previous: [Float]?) -> Float {
+        guard let previous, previous.count == band.count, !band.isEmpty else { return 0 }
+        var distance: Float = 0
+        for index in 0..<band.count {
+            distance += abs(band[index] - previous[index])
+        }
+        return min(1, distance * 0.5)
+    }
+
+    static func spectralFlatness(_ power: [Float]) -> Float {
+        let (start, end) = bandBins(lowHz: 200, highHz: 4_000, count: power.count)
+        guard end > start + 4 else { return 0 }
+        var sum: Float = 0
+        var logSum: Float = 0
+        let count = end - start
+        for index in start..<end {
+            let value = max(power[index], 1e-12)
+            sum += value
+            logSum += log(value)
+        }
+        let geometric = exp(logSum / Float(count))
+        let arithmetic = sum / Float(count)
+        guard arithmetic > 1e-12 else { return 0 }
+        return min(1, geometric / arithmetic)
+    }
+
+    static func bandEntropy(_ power: [Float]) -> Float {
+        let edges: [Float] = [80, 300, 700, 1_200, 2_000, 3_000, 4_500]
+        var energies = [Float](repeating: 0, count: edges.count - 1)
+        for index in 0..<energies.count {
+            let (start, end) = bandBins(lowHz: edges[index], highHz: edges[index + 1], count: power.count)
+            guard end > start else { continue }
+            for bin in start..<end {
+                energies[index] += power[bin]
+            }
+        }
+        let total = energies.reduce(0, +)
+        guard total > 1e-12 else { return 0 }
+        var entropy: Float = 0
+        for energy in energies {
+            let share = energy / total
+            if share > 1e-8 {
+                entropy -= share * log(share)
+            }
+        }
+        return entropy
+    }
+
+    /// How far the harmonic envelope sits off a smooth slope. Zero for a sine or a sawtooth.
+    static func formantContrast(_ power: [Float], fundamentalHz: Float) -> Float {
+        guard fundamentalHz >= 75, fundamentalHz <= 450 else { return 0 }
+        var energies: [Float] = []
+        for harmonic in 1...16 {
+            let hz = fundamentalHz * Float(harmonic)
+            if hz >= 4_500 { break }
+            energies.append(partialEnergy(power, hz: hz))
+        }
+        guard let peak = energies.max(), peak > 1e-10 else { return 0 }
+        let kept = energies.enumerated().filter { $0.element > peak * 0.03 }
+        guard kept.count >= 6 else { return 0 }
+        let logs = kept.map { log($0.element) }
+        let xs = kept.map { Float($0.offset) }
+        let count = Float(logs.count)
+        var sumX: Float = 0
+        var sumY: Float = 0
+        var sumXX: Float = 0
+        var sumXY: Float = 0
+        for index in 0..<logs.count {
+            sumX += xs[index]
+            sumY += logs[index]
+            sumXX += xs[index] * xs[index]
+            sumXY += xs[index] * logs[index]
+        }
+        let denom = count * sumXX - sumX * sumX
+        guard abs(denom) > 1e-4 else { return 0 }
+        let slope = (count * sumXY - sumX * sumY) / denom
+        let intercept = (sumY - slope * sumX) / count
+        var residual = [Float]()
+        residual.reserveCapacity(logs.count)
+        for index in 0..<logs.count {
+            residual.append(logs[index] - (intercept + slope * xs[index]))
+        }
+        let sorted = residual.sorted()
+        let median = sorted[sorted.count / 2]
+        return max(0, (residual.max() ?? 0) - median)
+    }
+
+    private static func partialEnergy(_ power: [Float], hz: Float) -> Float {
+        let binHz = sampleRate / fftSize
+        let center = hz / binHz
+        let left = Int(floor(center - 0.8))
+        let right = Int(ceil(center + 0.8))
+        guard left <= right else { return 0 }
+        var sum: Float = 0
+        for index in left...right where index >= 0 && index < power.count {
+            let weight = max(0, 1 - abs(Float(index) - center) / 1.3)
+            sum += power[index] * weight
+        }
+        return sum
+    }
+
+    private static func bandBins(lowHz: Float, highHz: Float, count: Int) -> (Int, Int) {
+        let binHz = sampleRate / fftSize
+        let start = min(count, max(1, Int((lowHz / binHz).rounded(.down))))
+        let end = min(count, max(start, Int((highHz / binHz).rounded(.up))))
+        return (start, end)
+    }
+}

@@ -46,7 +46,7 @@ struct SettingsView: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        Text("SINGLE is for a sound that happens once. It must match closely, then stop. A repeating similar sound and steady noise stay quiet. HARMONIC collects the target's overtones and uses that same one-sound rule, so the wrong stack does not alarm. Just after you arm, those two modes wait to see that the sound does not repeat. After the room has been quiet, they alarm shortly after it ends. Crop the reference to the one sound you want. HARMONIC needs a tone. SUSTAINED is the earlier streak match.")
+                        Text("SINGLE is for a sound that happens once. It must match closely, then stop. A repeating similar sound and steady noise stay quiet. HARMONIC collects the target's overtones and uses that same one-sound rule, so the wrong stack does not alarm. Just after you arm, those two modes wait to see that the sound does not repeat. After the room has been quiet, they alarm shortly after it ends. Crop the reference to the one sound you want. HARMONIC needs a tone. SUSTAINED is the earlier streak match. Talking stays quiet unless VOICE is checked under LISTEN FOR, and the saved target still has to match. Each collected target trains a small on-device model. A matching pitch by itself does not alarm.")
                             .font(SGTheme.micro)
                             .foregroundStyle(SGTheme.dim)
                             .fixedSize(horizontal: false, vertical: true)
@@ -76,6 +76,60 @@ struct SettingsView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
+
+                    panel("LISTEN FOR") {
+                        ForEach(SoundKind.allCases) { kind in
+                            Toggle(kind.title, isOn: listenKind(kind))
+                        }
+                        Text("Checked kinds can alarm when they match the saved target. VOICE lets talking through and stays off until you check it. The other labels are an on-device estimate, so a sound can be labeled wrong. Unchecked kinds do not alarm and are not sent for cloud review. Nothing alarms when every box is off.")
+                            .font(SGTheme.micro)
+                            .foregroundStyle(SGTheme.dim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .tint(SGTheme.cyan)
+
+                    panel("SPEECH LOG") {
+                        Toggle("SAVE CONVERSATIONS", isOn: $settings.speechLogEnabled)
+                            .onChange(of: settings.speechLogEnabled) { _, _ in
+                                model.applySpeechLog()
+                            }
+                        Text("While listening is armed, talking is transcribed on this iPhone. Mandarin is recognized first. Another on-device language is used only when the Mandarin model is missing. One pause closes a conversation. Up to \(DialogueSegmenter.maxSpeakers) speakers are kept apart by pitch, so two or more people can be separated, and another voice joins the nearest of those. Similar voices can share a label. The text is stored under LOG → SPEECH and is marked pending. It is not uploaded yet. A later update can send that log for backend AI analysis when the sound itself cannot be analyzed. Alarms are unchanged. Recognition stays on this iPhone.")
+                            .font(SGTheme.micro)
+                            .foregroundStyle(SGTheme.dim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .tint(SGTheme.cyan)
+
+                    panel("CLOUD REVIEW") {
+                        Toggle("SEND NEAR MISSES FOR REVIEW", isOn: $settings.cloudReviewEnabled)
+                            .onChange(of: settings.cloudReviewEnabled) { _, _ in
+                                model.applyCloudReview()
+                            }
+                        if settings.cloudReviewEnabled {
+                            TextField("http://192.168.1.10:8780", text: $settings.cloudReviewURL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.text)
+                                .onChange(of: settings.cloudReviewURL) { _, _ in
+                                    model.applyCloudReview()
+                                }
+                            SecureField("REVIEW TOKEN", text: $settings.cloudReviewToken)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.text)
+                            Text("DEVICE  \(settings.cloudDeviceID)")
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.dim)
+                                .lineLimit(1)
+                            Text("A strong local match still alarms immediately when LISTEN FOR allows it. A near miss of a checked kind is labeled on the phone and can be compressed and uploaded. Unchecked kinds are dropped before upload. The review server stores the clip, can mirror it to the file server, and asks the AI gateway. A confident rejection is dropped. A match, an unsure answer, or no answer within 10 minutes alarms. Disarm cancels clips that have not alarmed yet. Force-quit pauses this until you open SoundGuard again. Leave the switch off until the review URL is set.")
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.dim)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .tint(SGTheme.cyan)
 
                     panel("ALARM") {
                         Toggle("HAPTICS", isOn: $settings.hapticsEnabled)
@@ -215,13 +269,13 @@ struct SettingsView: View {
                     .tint(SGTheme.cyan)
 
                     panel("LIMITS") {
-                        Text("Feature matching works for stable beeps, chimes, and repeating alerts. It is not a general speech or open-set classifier. Background listening needs an active audio session and stops if you force-quit, reboot, or iOS suspends the process. Notifications are best-effort and are not a guaranteed alarm channel.")
+                        Text("Feature matching works for stable beeps, chimes, and repeating alerts. It is not a general speech or open-set classifier. The camera matches objects you tap in a sample photo and only runs while SoundGuard is open. A match keeps a photo of that object on the alarm, the notification, and the event log. Background listening needs an active audio session and stops if you force-quit, reboot, or iOS suspends the process. Notifications are best-effort and are not a guaranteed alarm channel.")
                             .font(SGTheme.micro)
                             .foregroundStyle(SGTheme.dim)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    Text("SOUNDGUARD  ·  LOCAL ONLY  ·  iOS 17+")
+                    Text(settings.cloudReviewEnabled ? "SOUNDGUARD  ·  CLOUD REVIEW ON  ·  iOS 17+" : "SOUNDGUARD  ·  LOCAL FIRST  ·  iOS 17+")
                         .font(SGTheme.micro)
                         .foregroundStyle(SGTheme.dim)
                         .frame(maxWidth: .infinity)
@@ -239,6 +293,18 @@ struct SettingsView: View {
         }
         .padding(16)
         .neonPanel(SGTheme.blue)
+    }
+
+    private func listenKind(_ kind: SoundKind) -> Binding<Bool> {
+        Binding(
+            get: { model.settings.listenKinds.contains(kind) },
+            set: { on in
+                var next = model.settings.listenKinds
+                if on { next.insert(kind) } else { next.remove(kind) }
+                model.settings.listenKinds = next
+                model.applyListenKinds()
+            }
+        )
     }
 
     private func minutesBinding(_ keyPath: ReferenceWritableKeyPath<SettingsStore, Int>) -> Binding<Date> {

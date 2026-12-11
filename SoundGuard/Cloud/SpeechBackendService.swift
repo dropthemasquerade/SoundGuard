@@ -63,7 +63,7 @@ final class SpeechBackendService: @unchecked Sendable {
         guard let url = endpoint(cfg.baseURL, path: "soundguard/text") else {
             return .failure(SpeechBackendError.badURL)
         }
-        var body: [String: Any] = [
+        let body: [String: Any] = [
             "device_id": cfg.deviceID,
             "client_id": entry.id.uuidString,
             "started_at": ISO8601DateFormatter().string(from: entry.startedAt),
@@ -105,7 +105,7 @@ final class SpeechBackendService: @unchecked Sendable {
         let boundary = "sg-\(UUID().uuidString)"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         authorize(&request, token: cfg.token)
-        var meta: [String: Any] = [
+        let meta: [String: Any] = [
             "device_id": cfg.deviceID,
             "client_id": clientID.uuidString,
             "sample_rate": 16_000,

@@ -152,6 +152,11 @@ final class SpeechLogStore: @unchecked Sendable {
         }
     }
 
+    /// Wait for pending disk writes (tests that read dialogue.log).
+    func flush() {
+        ioQueue.sync {}
+    }
+
     private func persistAsync(_ items: [SpeechLogEntry], generation: Int) {
         let directory = self.directory
         let encoder = self.encoder

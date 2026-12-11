@@ -78,6 +78,20 @@ final class DialogueSegmenterTests: XCTestCase {
         XCTAssertEqual(clip?.frames.first?.time ?? -1, 0, accuracy: 0.02)
     }
 
+    func testOneVoicedFrameDoesNotHoldTheClipOpen() {
+        var recorder = ConversationRecorder()
+        recorder.setEnabled(true)
+        let spoken = chunk(start: 0, hops: 50, speech: true, pitch: 160)
+        XCTAssertNil(recorder.append(chunk: spoken.samples, frames: spoken.frames, streamTime: 0, now: Date(timeIntervalSince1970: 1)))
+        var quiet = chunk(start: 0.5, hops: 80, speech: false, pitch: 0)
+        quiet.frames[20].speech = true
+        quiet.frames[20].energy = 0.02
+        quiet.frames[20].pitchHz = 160
+        quiet.frames[20].pitchConfidence = 0.9
+        let clip = recorder.append(chunk: quiet.samples, frames: quiet.frames, streamTime: 0.5, now: Date(timeIntervalSince1970: 2))
+        XCTAssertNotNil(clip)
+    }
+
     func testCollectAllStoresVoicesTheAlarmVetoDidNotFlag() {
         let voice = AudioFrameFeatures(
             mfcc: [],

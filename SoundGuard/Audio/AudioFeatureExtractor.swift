@@ -13,6 +13,9 @@ final class AudioFeatureExtractor {
     private var lastSample: Float = 0
     private var frameIndex: Int = 0
     private var streamTime: TimeInterval = 0
+    /// First chunk's clock. Later chunks must not add frameIndex on top of a new origin.
+    private var timeAnchor: TimeInterval = 0
+    private var anchorSet = false
     private let speechTracker = SpeechTracker()
 
     func reset() {
@@ -22,12 +25,18 @@ final class AudioFeatureExtractor {
         lastSample = 0
         frameIndex = 0
         streamTime = 0
+        timeAnchor = 0
+        anchorSet = false
         speechTracker.reset()
     }
 
     func append(_ samples: [Float], streamTime: TimeInterval? = nil) -> [AudioFrameFeatures] {
         if let streamTime {
             self.streamTime = streamTime
+            if !anchorSet {
+                timeAnchor = streamTime
+                anchorSet = true
+            }
         }
         rawHistory.append(contentsOf: samples)
         totalReceived += samples.count
@@ -186,7 +195,7 @@ final class AudioFeatureExtractor {
     }
 
     private func timestampForCurrentFrame() -> TimeInterval {
-        streamTime + Double(frameIndex * AudioDSP.hopLength) / AudioDSP.sampleRate
+        timeAnchor + Double(frameIndex * AudioDSP.hopLength) / AudioDSP.sampleRate
     }
 
     private func meanVector(_ frames: [[Float]]) -> [Float] {

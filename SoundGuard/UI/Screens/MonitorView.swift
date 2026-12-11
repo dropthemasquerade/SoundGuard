@@ -8,84 +8,94 @@ struct MonitorView: View {
         let phase = model.coordinator.phase
         ZStack {
             NeonBackground(pulse: phase == .monitoring)
-            VStack(spacing: 22) {
+            VStack(spacing: 16) {
                 header
-                Spacer()
-                StatusRingView(
-                    phase: phase,
-                    level: model.coordinator.liveLevel,
-                    confidence: model.coordinator.liveConfidence
-                )
-                Text(statusLine)
-                    .font(SGTheme.micro)
-                    .tracking(3)
-                    .foregroundStyle(SGTheme.dim)
-                if model.coordinator.hearingVoice, phase == .monitoring, !model.settings.listenKinds.contains(.voice) {
-                    Text("VOICE IGNORED")
-                        .font(SGTheme.micro)
-                        .tracking(2)
-                        .foregroundStyle(SGTheme.magenta)
-                }
-                if model.settings.speechLogEnabled, phase == .monitoring {
-                    Text("ALL SPEECH")
-                        .font(SGTheme.micro)
-                        .tracking(2)
-                        .foregroundStyle(SGTheme.cyan)
-                }
-                if let listenLine {
-                    Text(listenLine)
-                        .font(SGTheme.micro)
-                        .tracking(2)
-                        .foregroundStyle(SGTheme.dim)
-                }
-                if let cloudLine {
-                    Text(cloudLine)
-                        .font(SGTheme.micro)
-                        .tracking(2)
-                        .foregroundStyle(SGTheme.cyan)
-                }
-                if phase == .monitoring || model.sync.pendingCount > 0 {
-                    Text(syncLine)
-                        .font(SGTheme.micro)
-                        .tracking(2)
-                        .foregroundStyle(model.sync.pendingCount > 0 ? SGTheme.magenta : SGTheme.dim)
-                }
-                Menu {
-                    ForEach(LocationTagProvider.presets, id: \.self) { preset in
-                        Button(preset) {
-                            model.sync.location.label = preset
-                            model.sync.persistLocationSettings()
+                ScrollView {
+                    VStack(spacing: 16) {
+                        StatusRingView(
+                            phase: phase,
+                            level: model.coordinator.liveLevel,
+                            confidence: model.coordinator.liveConfidence
+                        )
+                        Text(statusLine)
+                            .font(SGTheme.micro)
+                            .tracking(3)
+                            .foregroundStyle(SGTheme.dim)
+                        if model.coordinator.hearingVoice, phase == .monitoring, !model.settings.listenKinds.contains(.voice) {
+                            Text("VOICE IGNORED")
+                                .font(SGTheme.micro)
+                                .tracking(2)
+                                .foregroundStyle(SGTheme.magenta)
                         }
+                        if model.settings.speechLogEnabled, phase == .monitoring {
+                            Text(model.coordinator.speechLogs.contains { $0.uploadState == "transcribing" } ? "TRANSCRIBING" : "ALL SPEECH")
+                                .font(SGTheme.micro)
+                                .tracking(2)
+                                .foregroundStyle(SGTheme.cyan)
+                        }
+                        if let listenLine {
+                            Text(listenLine)
+                                .font(SGTheme.micro)
+                                .tracking(2)
+                                .foregroundStyle(SGTheme.dim)
+                        }
+                        if let cloudLine {
+                            Text(cloudLine)
+                                .font(SGTheme.micro)
+                                .tracking(2)
+                                .foregroundStyle(SGTheme.cyan)
+                        }
+                        if phase == .monitoring || model.sync.pendingCount > 0 {
+                            Text(syncLine)
+                                .font(SGTheme.micro)
+                                .tracking(2)
+                                .foregroundStyle(model.sync.pendingCount > 0 ? SGTheme.magenta : SGTheme.dim)
+                        }
+                        Menu {
+                            ForEach(LocationTagProvider.presets, id: \.self) { preset in
+                                Button(preset) {
+                                    model.sync.location.label = preset
+                                    model.sync.persistLocationSettings()
+                                }
+                            }
+                            Button("使用当前定位") {
+                                model.sync.location.useCurrentLocation()
+                                model.sync.persistLocationSettings()
+                            }
+                            Button("清除标签", role: .destructive) {
+                                model.sync.location.label = ""
+                                model.sync.persistLocationSettings()
+                            }
+                        } label: {
+                            Text("地点 · \(locationLabelDisplay)")
+                                .font(SGTheme.micro)
+                                .tracking(2)
+                                .foregroundStyle(SGTheme.cyan)
+                        }
+                        if let quietLine {
+                            Text(quietLine)
+                                .font(SGTheme.micro)
+                                .tracking(2)
+                                .foregroundStyle(model.coordinator.quietPosture == .handheldQuiet ? SGTheme.magenta : SGTheme.cyan)
+                        }
+                        LevelMeterView(level: model.coordinator.liveLevel)
+                            .padding(.horizontal, 8)
+                        targetCard
                     }
-                    Button("使用当前定位") {
-                        model.sync.location.useCurrentLocation()
-                        model.sync.persistLocationSettings()
-                    }
-                    Button("清除标签", role: .destructive) {
-                        model.sync.location.label = ""
-                        model.sync.persistLocationSettings()
-                    }
-                } label: {
-                    Text("地点 · \(locationLabelDisplay)")
-                        .font(SGTheme.micro)
-                        .tracking(2)
-                        .foregroundStyle(SGTheme.cyan)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 8)
                 }
-                if let quietLine {
-                    Text(quietLine)
-                        .font(SGTheme.micro)
-                        .tracking(2)
-                        .foregroundStyle(model.coordinator.quietPosture == .handheldQuiet ? SGTheme.magenta : SGTheme.cyan)
-                }
-                LevelMeterView(level: model.coordinator.liveLevel)
-                    .padding(.horizontal, 28)
-                Spacer()
-                targetCard
-                actionButton
+                .scrollBounceBehavior(.basedOnSize)
             }
             .padding(.horizontal, 20)
             .padding(.top, 18)
-            .padding(.bottom, 8)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            actionButton
+                .padding(.horizontal, 20)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
+                .background(SGTheme.bg)
         }
     }
 

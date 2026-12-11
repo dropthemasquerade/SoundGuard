@@ -189,13 +189,30 @@ final class MonitoringCoordinator {
     private func ingestConversation(_ clip: ConversationClip) {
         guard settings.speechLogEnabled else { return }
         let generation = speechGeneration
+        let duration = max(0.3, clip.endedAt.timeIntervalSince(clip.startedAt))
+        let placeholder = SpeechLogEntry(
+            id: UUID(),
+            startedAt: clip.startedAt,
+            endedAt: clip.endedAt,
+            locale: "zh-CN",
+            speakerCount: max(1, DialogueSegmenter.speakerCount(frames: clip.frames)),
+            turns: [DialogueTurn(speaker: 1, text: "…", start: 0, end: duration)],
+            uploadState: "transcribing",
+            remoteAlertID: nil,
+            analysisSummary: nil
+        )
+        speechStore.append(placeholder)
+        speechLogs = speechStore.load()
         let previous = speechChain
         speechChain = Task { [speechStore] in
             await previous?.value
             guard !Task.isCancelled, generation == self.speechGeneration else { return }
-            let entry = await DialogueTranscriber.transcribe(clip)
+            var entry = await DialogueTranscriber.transcribe(clip)
+            entry.id = placeholder.id
+            entry.startedAt = placeholder.startedAt
+            entry.endedAt = placeholder.endedAt
             guard !Task.isCancelled, generation == self.speechGeneration else { return }
-            speechStore.append(entry)
+            speechStore.update(entry)
             guard generation == self.speechGeneration else {
                 return
             }

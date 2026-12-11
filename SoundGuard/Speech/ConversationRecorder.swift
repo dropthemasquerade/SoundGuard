@@ -32,9 +32,9 @@ struct ConversationRecorder {
     private var silenceAccum = 0.0
 
     static let sampleRate = 16_000.0
-    static let maxSpan = 30.0
-    static let minSpeech = 0.7
-    static let endSilence = 1.2
+    static let maxSpan = 8.0
+    static let minSpeech = 0.4
+    static let endSilence = 0.5
     static let preroll = 0.35
     private static let retain = 48.0
 
@@ -84,11 +84,13 @@ struct ConversationRecorder {
             silenceAccum = 0
         }
         if open {
-            speechAccum += Double(voiced) * hop
-            if voiced > 0 {
+            let voicedSpan = Double(voiced) * hop
+            speechAccum += voicedSpan
+            // One stray voiced frame must not postpone the save. A real syllable is longer.
+            if voicedSpan >= 0.02 {
                 silenceAccum = 0
             } else {
-                let quietSpan = incoming.isEmpty ? Double(chunk.count) / Self.sampleRate : Double(quiet) * hop
+                let quietSpan = incoming.isEmpty ? Double(chunk.count) / Self.sampleRate : Double(max(quiet, 1)) * hop
                 silenceAccum += quietSpan
             }
         }

@@ -27,6 +27,18 @@ def collect(dir_path: Path, suffix: str) -> list[Path]:
 
 app_sources = collect(APP_DIR, ".swift")
 test_sources = collect(TEST_DIR, ".swift")
+
+secrets_real = ROOT / "Config" / "Secrets.xcconfig"
+secrets_example = ROOT / "Config" / "Secrets.xcconfig.example"
+xcconfig_path = secrets_real if secrets_real.exists() else (secrets_example if secrets_example.exists() else None)
+xcconfig_id = xid("xcconfig") if xcconfig_path else ""
+xcconfig_rel = xcconfig_path.relative_to(ROOT).as_posix() if xcconfig_path else ""
+xcconfig_name = xcconfig_path.name if xcconfig_path else ""
+base_cfg_block = (
+    (("\t\t\tbaseConfigurationReference = %s /* %s */;\n") % (xcconfig_id, xcconfig_name))
+    if xcconfig_path else ""
+)
+
 resources = [
     APP_DIR / "Assets.xcassets",
     APP_DIR / "PrivacyInfo.xcprivacy",
@@ -140,6 +152,10 @@ pbx_file_ref.append(
 pbx_file_ref.append(
     f"\t\t{info_id} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = \"<group>\"; }};"
 )
+if xcconfig_path:
+    pbx_file_ref.append(
+        f"\t\t{xcconfig_id} /* {xcconfig_name} */ = {{isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = \"{xcconfig_rel}\"; sourceTree = SOURCE_ROOT; }};"
+    )
 
 # Nested groups so files keep their folder paths.
 # Using names-only in a flat group would break because several folders are dropped.
@@ -195,6 +211,8 @@ def build_tree(base: Path, files: list[Path], group_id: str, extra_refs: list[st
 app_extra = [
     f"\t\t\t\t{info_id} /* Info.plist */,",
 ]
+if xcconfig_path:
+    app_extra.append(f"				{xcconfig_id} /* {xcconfig_name} */,")
 _, app_groups = build_tree(APP_DIR, app_sources + resources, ids["app_group"], app_extra)
 _, test_groups = build_tree(TEST_DIR, test_sources, ids["test_group"])
 
@@ -511,14 +529,14 @@ pbxproj = f"""// !$*UTF8*$!
 		}};
 		{ids['app_debug']} /* Debug */ = {{
 			isa = XCBuildConfiguration;
-			buildSettings = {{
+{base_cfg_block}			buildSettings = {{
 				{APP_SETTINGS.strip()}
 			}};
 			name = Debug;
 		}};
 		{ids['app_release']} /* Release */ = {{
 			isa = XCBuildConfiguration;
-			buildSettings = {{
+{base_cfg_block}			buildSettings = {{
 				{APP_SETTINGS.strip()}
 			}};
 			name = Release;

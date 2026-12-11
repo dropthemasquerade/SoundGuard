@@ -82,7 +82,16 @@ final class SettingsStore {
         didSet { defaults.set(speechBackendURL, forKey: Keys.speechBackendURL) }
     }
     var speechBackendToken: String {
-        didSet { defaults.set(speechBackendToken, forKey: Keys.speechBackendToken) }
+        didSet { SoundGuardKeychain.set(speechBackendToken, for: SoundGuardKeychain.Account.apiToken) }
+    }
+    var signingSecret: String {
+        didSet { SoundGuardKeychain.set(signingSecret, for: SoundGuardKeychain.Account.signingSecret) }
+    }
+    var sampleLocationLabel: String {
+        didSet { defaults.set(sampleLocationLabel, forKey: Keys.sampleLocationLabel) }
+    }
+    var useDeviceLocation: Bool {
+        didSet { defaults.set(useDeviceLocation, forKey: Keys.useDeviceLocation) }
     }
     var speechAlertTargets: String {
         didSet { defaults.set(speechAlertTargets, forKey: Keys.speechTargets) }
@@ -143,6 +152,8 @@ final class SettingsStore {
         static let speechBackendURL = "sg.speechBackendURL"
         static let speechBackendToken = "sg.speechBackendToken"
         static let speechTargets = "sg.speechTargets"
+        static let sampleLocationLabel = "sg.sampleLocationLabel"
+        static let useDeviceLocation = "sg.useDeviceLocation"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -176,9 +187,23 @@ final class SettingsStore {
             cloudDeviceID = storedDevice
         }
         speechLogEnabled = defaults.object(forKey: Keys.speechLog) as? Bool ?? false
-        speechBackendEnabled = defaults.object(forKey: Keys.speechBackend) as? Bool ?? false
-        speechBackendURL = defaults.string(forKey: Keys.speechBackendURL) ?? ""
-        speechBackendToken = defaults.string(forKey: Keys.speechBackendToken) ?? ""
+        speechBackendEnabled = defaults.object(forKey: Keys.speechBackend) as? Bool ?? true
+        let storedURL = defaults.string(forKey: Keys.speechBackendURL) ?? ""
+        speechBackendURL = storedURL.isEmpty ? SoundGuardSecrets.bundledBackendURL : storedURL
+        let keychainToken = SoundGuardKeychain.get(SoundGuardKeychain.Account.apiToken)
+        if !keychainToken.isEmpty {
+            speechBackendToken = keychainToken
+        } else {
+            let legacyToken = defaults.string(forKey: Keys.speechBackendToken) ?? ""
+            let seedToken = legacyToken.isEmpty ? SoundGuardSecrets.bundledAPIToken : legacyToken
+            speechBackendToken = seedToken
+            if !seedToken.isEmpty { SoundGuardKeychain.set(seedToken, for: SoundGuardKeychain.Account.apiToken) }
+            if !legacyToken.isEmpty { defaults.removeObject(forKey: Keys.speechBackendToken) }
+        }
+        let keychainSecret = SoundGuardKeychain.get(SoundGuardKeychain.Account.signingSecret)
+        signingSecret = keychainSecret.isEmpty ? SoundGuardSecrets.bundledSigningSecret : keychainSecret
+        sampleLocationLabel = defaults.string(forKey: Keys.sampleLocationLabel) ?? ""
+        useDeviceLocation = defaults.object(forKey: Keys.useDeviceLocation) as? Bool ?? false
         speechAlertTargets = defaults.string(forKey: Keys.speechTargets) ?? ""
         if let storedKinds = defaults.string(forKey: Keys.listenKinds) {
             listenKindsRaw = storedKinds

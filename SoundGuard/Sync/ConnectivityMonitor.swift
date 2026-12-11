@@ -1,0 +1,110 @@
+import Foundation
+import Network
+
+/// Combines NWPathMonitor (link type) with an authenticated `GET /soundguard/ping`
+/// probe to classify connectivity and measure round-trip latency.
+@MainActor
+@Observable
+final class ConnectivityMonitor {
+    private(set) var pathAvailable = false
+    private(set) var isConstrained = false
+    private(set) var isExpensive = false
+    private(set) var status: ConnectivityStatus = .unknown
+    private(set) var rttMs: Int?
+    private(set) var authOK = false
+    private(set) var lastCheckedAt: Date?
+    private(set) var lastError: String?
+    private(set) var isChecking = false
+
+    /// Fired when the link transitions from unavailable to available so callers can
+    /// resume pending uploads.
+    var onReconnect: (() -> Void)?
+
+    private let monitor = NWPathMonitor()
+    private let queue = DispatchQueue(label: "soundguard.connectivity")
+    private var started = false
+
+    func start() {
+        guard !started else { return }
+        started = true
+        monitor.pathUpdateHandler = { [weak self] path in
+            let available = path.status == .satisfied
+            let constrained = path.isConstrained
+            let expensive = path.isExpensive
+            Task { @MainActor in
+                self?.applyPath(available: available, constrained: constrained, expensive: expensive)
+            }
+        }
+        monitor.start(queue: queue)
+    }
+
+    func stop() {
+        monitor.cancel()
+        started = false
+    }
+
+    /// Chunk size for resumable uploads: smaller on weak/metered links to avoid drops.
+    var preferredChunkSize: Int {
+        if !pathAvailable { return 64 * 1024 }
+        if isConstrained || isExpensive || status == .weak { return 64 * 1024 }
+        return 128 * 1024
+    }
+
+    private func applyPath(available: Bool, constrained: Bool, expensive: Bool) {
+        let wasAvailable = pathAvailable
+        pathAvailable = available
+        isConstrained = constrained
+        isExpensive = expensive
+        if !available {
+            status = .offline
+            authOK = false
+        } else if status == .offline || status == .unknown {
+            status = (constrained || expensive) ? .weak : .online
+        }
+        if available && !wasAvailable {
+            onReconnect?()
+        }
+    }
+
+    /// Probes /soundguard/ping, updating status, latency and auth state.
+    func check(config: BackendConfig) async {
+        guard !isChecking else { return }
+        isChecking = true
+        defer { isChecking = false }
+        lastCheckedAt = Date()
+        guard pathAvailable else {
+            status = .offline
+            authOK = false
+            lastError = "无网络连接"
+            return
+        }
+        guard let request = SoundGuardAPI.request(
+            config: config, method: "GET", path: "soundguard/ping"
+        ) else {
+            lastError = "地址无效"
+            return
+        }
+        let result = await SoundGuardAPI.send(request)
+        switch result {
+        case .failure(let error):
+            status = .offline
+            authOK = false
+            lastError = error.localizedDescription
+        case .success(let response):
+            rttMs = response.rttMs
+            if response.status == 401 || response.status == 403 {
+                status = .authFailed
+                authOK = false
+                lastError = "鉴权失败 (HTTP \(response.status))"
+            } else if response.ok {
+                authOK = true
+                lastError = nil
+                status = (isConstrained || isExpensive || response.rttMs > 1200) ? .weak : .online
+            } else {
+                authOK = false
+                status = .weak
+                lastError = "HTTP \(response.status)"
+            }
+        }
+    }
+}

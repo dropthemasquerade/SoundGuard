@@ -34,94 +34,110 @@ enum SpeechBackendError: Error {
 }
 
 /// Uploads on-device transcripts / clips to client-api and polls remote alerts.
+/// Every request is HMAC-signed (when a signing secret is set) and carries the sample's
+/// capture time, device source and origin location so super-admin search works.
 final class SpeechBackendService: @unchecked Sendable {
     private let lock = NSLock()
-    private var enabled = false
-    private var baseURL = ""
-    private var token = ""
-    private var deviceID = ""
+    private var config = BackendConfig.empty
     private var targets = ""
+    private var device = DeviceSnapshot.empty
+    private var location = LocationTag.none
     private let session: URLSession
 
     init(session: URLSession = .shared) {
         self.session = session
     }
 
-    func configure(enabled: Bool, baseURL: String, token: String, deviceID: String, targets: String) {
+    func configure(enabled: Bool,
+                   baseURL: String,
+                   token: String,
+                   deviceID: String,
+                   targets: String,
+                   signingSecret: String = "",
+                   bundleID: String = SoundGuardSecrets.configuredBundleID,
+                   device: DeviceSnapshot = .empty,
+                   location: LocationTag = .none) {
         lock.lock()
-        self.enabled = enabled
-        self.baseURL = baseURL
-        self.token = token
-        self.deviceID = deviceID
+        self.config = BackendConfig(
+            baseURL: baseURL, token: token, signingSecret: signingSecret,
+            bundleID: bundleID, deviceID: deviceID, enabled: enabled
+        )
         self.targets = targets
+        self.device = device
+        self.location = location
         lock.unlock()
     }
 
+    private struct Snapshot {
+        var config: BackendConfig
+        var targets: String
+        var device: DeviceSnapshot
+        var location: LocationTag
+    }
+
+    private func snapshot() -> Snapshot {
+        lock.lock()
+        defer { lock.unlock() }
+        return Snapshot(config: config, targets: targets, device: device, location: location)
+    }
+
     func uploadText(_ entry: SpeechLogEntry) async -> Result<SpeechAnalyzeResponse, Error> {
-        let cfg = snapshot()
-        guard cfg.enabled else { return .failure(SpeechBackendError.disabled) }
-        guard let url = endpoint(cfg.baseURL, path: "soundguard/text") else {
-            return .failure(SpeechBackendError.badURL)
-        }
-        let body: [String: Any] = [
-            "device_id": cfg.deviceID,
+        let snap = snapshot()
+        guard snap.config.enabled else { return .failure(SpeechBackendError.disabled) }
+        var body: [String: Any] = [
+            "device_id": snap.config.deviceID,
             "client_id": entry.id.uuidString,
-            "started_at": ISO8601DateFormatter().string(from: entry.startedAt),
-            "ended_at": ISO8601DateFormatter().string(from: entry.endedAt),
+            "client_record_id": entry.id.uuidString,
+            "captured_at": ISO8601.string(entry.endedAt),
+            "started_at": ISO8601.string(entry.startedAt),
+            "ended_at": ISO8601.string(entry.endedAt),
             "locale": entry.locale,
             "speaker_count": entry.speakerCount,
             "transcript": entry.text,
-            "targets": cfg.targets,
+            "targets": snap.targets,
+            "device_name": snap.device.name,
+            "device_model": snap.device.model,
+            "device_source": snap.device.source,
             "turns": entry.turns.map { turn -> [String: Any] in
-                [
-                    "speaker": turn.speaker,
-                    "text": turn.text,
-                    "start": turn.start,
-                    "end": turn.end
-                ]
+                ["speaker": turn.speaker, "text": turn.text, "start": turn.start, "end": turn.end]
             }
         ]
-        do {
-            let data = try await postJSON(url: url, token: cfg.token, body: body)
-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return .failure(SpeechBackendError.badResponse)
-            }
-            let payload = (json["data"] as? [String: Any]) ?? json
-            return .success(SpeechAnalyzeResponse.from(json: payload))
-        } catch {
+        snap.location.apply(to: &body)
+        guard let request = SoundGuardAPI.request(
+            config: snap.config, method: "POST", path: "soundguard/text",
+            body: SoundGuardAPI.jsonBody(body)
+        ) else { return .failure(SpeechBackendError.badURL) }
+        let result = await SoundGuardAPI.send(request, session: session)
+        switch result {
+        case .failure(let error):
             return .failure(error)
+        case .success(let response):
+            guard response.ok else { return .failure(SpeechBackendError.server("HTTP \(response.status)")) }
+            return .success(SpeechAnalyzeResponse.from(json: SoundGuardAPI.unwrap(response.data)))
         }
     }
 
+    /// Uploads a short clip through the resumable chunked pipeline so weak networks do
+    /// not drop the sample.
     func uploadAudio(samples: [Float], clientID: UUID, targets: String?) async -> Result<SpeechAnalyzeResponse, Error> {
-        let cfg = snapshot()
-        guard cfg.enabled else { return .failure(SpeechBackendError.disabled) }
-        guard let url = endpoint(cfg.baseURL, path: "soundguard/audio") else {
-            return .failure(SpeechBackendError.badURL)
-        }
+        let snap = snapshot()
+        guard snap.config.enabled else { return .failure(SpeechBackendError.disabled) }
         let wav = WaveFile.encode(samples: samples)
-        var request = URLRequest(url: url, timeoutInterval: 60)
-        request.httpMethod = "POST"
-        let boundary = "sg-\(UUID().uuidString)"
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        authorize(&request, token: cfg.token)
-        let meta: [String: Any] = [
-            "device_id": cfg.deviceID,
-            "client_id": clientID.uuidString,
-            "sample_rate": 16_000,
-            "targets": targets ?? cfg.targets
-        ]
-        guard let metaData = try? JSONSerialization.data(withJSONObject: meta) else {
-            return .failure(SpeechBackendError.badResponse)
-        }
-        request.httpBody = multipart(boundary: boundary, meta: metaData, file: wav, filename: "clip.wav")
+        let uploader = ChunkedAudioUploader(config: snap.config, session: session)
+        let meta = ChunkedAudioUploader.Meta(
+            clientRecordID: clientID.uuidString,
+            capturedAt: Date(),
+            filename: "clip.wav",
+            mime: "audio/wav",
+            transcript: "",
+            targets: targets ?? snap.targets,
+            locale: "zh-CN",
+            device: snap.device,
+            location: snap.location
+        )
         do {
-            let (data, response) = try await session.data(for: request)
-            try check(response)
-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return .failure(SpeechBackendError.badResponse)
-            }
-            let payload = (json["data"] as? [String: Any]) ?? json
+            let json = try await uploader.upload(data: wav, chunkSize: ChunkPlanner.normalChunk, meta: meta)
+            let payload = (json["record"] as? [String: Any]) ?? json
             return .success(SpeechAnalyzeResponse.from(json: payload))
         } catch {
             return .failure(error)
@@ -129,111 +145,43 @@ final class SpeechBackendService: @unchecked Sendable {
     }
 
     func fetchAlerts() async -> [SpeechAnalyzeResponse] {
-        let cfg = snapshot()
-        guard cfg.enabled, let url = endpoint(cfg.baseURL, path: "soundguard/alerts") else { return [] }
-        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return [] }
-        parts.queryItems = [URLQueryItem(name: "device_id", value: cfg.deviceID)]
-        guard let polled = parts.url else { return [] }
-        var request = URLRequest(url: polled, timeoutInterval: 20)
-        authorize(&request, token: cfg.token)
-        guard let (data, response) = try? await session.data(for: request),
-              let http = response as? HTTPURLResponse,
-              (200...299).contains(http.statusCode),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return []
-        }
-        let payload = (json["data"] as? [String: Any]) ?? json
+        let snap = snapshot()
+        guard snap.config.enabled else { return [] }
+        guard let request = SoundGuardAPI.request(
+            config: snap.config, method: "GET", path: "soundguard/alerts",
+            query: [URLQueryItem(name: "device_id", value: snap.config.deviceID),
+                    URLQueryItem(name: "open", value: "1")]
+        ) else { return [] }
+        let result = await SoundGuardAPI.send(request, session: session)
+        guard case .success(let response) = result, response.ok else { return [] }
+        let payload = SoundGuardAPI.unwrap(response.data)
         let list = (payload["alerts"] as? [[String: Any]]) ?? []
         return list.map(SpeechAnalyzeResponse.from(json:))
     }
 
     func ackAlert(id: String) async {
-        let cfg = snapshot()
-        guard cfg.enabled, let url = endpoint(cfg.baseURL, path: "soundguard/alerts/\(id)/ack") else { return }
-        var request = URLRequest(url: url, timeoutInterval: 15)
-        request.httpMethod = "POST"
-        authorize(&request, token: cfg.token)
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data("{}".utf8)
-        _ = try? await session.data(for: request)
+        let snap = snapshot()
+        guard snap.config.enabled else { return }
+        guard let request = SoundGuardAPI.request(
+            config: snap.config, method: "POST", path: "soundguard/alerts/\(id)/ack",
+            query: [URLQueryItem(name: "device_id", value: snap.config.deviceID)],
+            body: Data("{}".utf8)
+        ) else { return }
+        _ = await SoundGuardAPI.send(request, session: session)
     }
 
     func registerPushToken(_ pushToken: String) async {
-        let cfg = snapshot()
-        guard cfg.enabled, let url = endpoint(cfg.baseURL, path: "soundguard/device/push-token") else { return }
+        let snap = snapshot()
+        guard snap.config.enabled else { return }
         let body: [String: Any] = [
-            "device_id": cfg.deviceID,
+            "device_id": snap.config.deviceID,
             "platform": "ios",
             "token": pushToken
         ]
-        _ = try? await postJSON(url: url, token: cfg.token, body: body)
-    }
-
-    private struct Config {
-        var enabled: Bool
-        var baseURL: String
-        var token: String
-        var deviceID: String
-        var targets: String
-    }
-
-    private func snapshot() -> Config {
-        lock.lock()
-        defer { lock.unlock() }
-        return Config(enabled: enabled, baseURL: baseURL, token: token, deviceID: deviceID, targets: targets)
-    }
-
-    private func endpoint(_ base: String, path: String) -> URL? {
-        var text = base.trimmingCharacters(in: .whitespacesAndNewlines)
-        while text.hasSuffix("/") { text.removeLast() }
-        // Accept either https://host/v1/hlj/client or https://host
-        if text.hasSuffix("/v1/hlj/client") {
-            return URL(string: text + "/" + path)
-        }
-        if text.contains("/v1/hlj/client/") {
-            return URL(string: text)
-        }
-        return URL(string: text + "/v1/hlj/client/" + path)
-    }
-
-    private func postJSON(url: URL, token: String, body: [String: Any]) async throws -> Data {
-        var request = URLRequest(url: url, timeoutInterval: 45)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        authorize(&request, token: token)
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await session.data(for: request)
-        try check(response)
-        return data
-    }
-
-    private func authorize(_ request: inout URLRequest, token: String) {
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        request.setValue("Bearer \(trimmed)", forHTTPHeaderField: "Authorization")
-    }
-
-    private func check(_ response: URLResponse) throws {
-        guard let http = response as? HTTPURLResponse else {
-            throw SpeechBackendError.badResponse
-        }
-        guard (200...299).contains(http.statusCode) else {
-            throw SpeechBackendError.server("HTTP \(http.statusCode)")
-        }
-    }
-
-    private func multipart(boundary: String, meta: Data, file: Data, filename: String) -> Data {
-        var body = Data()
-        func line(_ text: String) { body.append(Data(text.utf8)) }
-        line("--\(boundary)\r\n")
-        line("Content-Disposition: form-data; name=\"meta\"\r\n")
-        line("Content-Type: application/json\r\n\r\n")
-        body.append(meta)
-        line("\r\n--\(boundary)\r\n")
-        line("Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n")
-        line("Content-Type: audio/wav\r\n\r\n")
-        body.append(file)
-        line("\r\n--\(boundary)--\r\n")
-        return body
+        guard let request = SoundGuardAPI.request(
+            config: snap.config, method: "POST", path: "soundguard/device/push-token",
+            body: SoundGuardAPI.jsonBody(body)
+        ) else { return }
+        _ = await SoundGuardAPI.send(request, session: session)
     }
 }

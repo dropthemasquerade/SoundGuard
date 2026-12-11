@@ -150,13 +150,20 @@ final class MonitoringCoordinator {
         applySpeechBackend()
     }
 
+    /// Supplies the current sample-origin location tag (set by AppModel from SyncCenter).
+    var locationProvider: (() -> LocationTag)?
+
     func applySpeechBackend() {
         speechBackend.configure(
             enabled: settings.speechBackendEnabled,
             baseURL: settings.speechBackendURL,
             token: settings.speechBackendToken,
             deviceID: settings.cloudDeviceID,
-            targets: settings.speechAlertTargets
+            targets: settings.speechAlertTargets,
+            signingSecret: settings.signingSecret,
+            bundleID: SoundGuardSecrets.configuredBundleID,
+            device: DeviceProfile.capture(deviceID: settings.cloudDeviceID),
+            location: locationProvider?() ?? .none
         )
         alertPollTask?.cancel()
         if settings.speechBackendEnabled {
@@ -197,6 +204,12 @@ final class MonitoringCoordinator {
                 self.uploadSpeech(entry)
             }
         }
+    }
+
+    /// Public entry so SyncCenter can re-drive pending text uploads on reconnect.
+    func flushPendingSpeech() {
+        guard settings.speechBackendEnabled else { return }
+        flushPendingSpeechUploads()
     }
 
     private func flushPendingSpeechUploads() {

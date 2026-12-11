@@ -25,6 +25,40 @@ final class SecretsConfigTests: XCTestCase {
         )
     }
 
+    /// .xcconfig treats "//" as a comment, so an unescaped https:// URL becomes "https:".
+    /// Those truncated values must fall back to the production gateway (t382u).
+    func testTruncatedXcconfigURLFallsBack() {
+        XCTAssertFalse(SoundGuardSecrets.isValidBackendURL("https:"))
+        XCTAssertFalse(SoundGuardSecrets.isValidBackendURL("http:"))
+        XCTAssertFalse(SoundGuardSecrets.isValidBackendURL("https:/"))
+        XCTAssertFalse(SoundGuardSecrets.isValidBackendURL("https:///v1/hlj/client"))
+        XCTAssertFalse(SoundGuardSecrets.isValidBackendURL(""))
+
+        XCTAssertEqual(
+            SoundGuardSecrets.sanitizeBackendURL("https:"),
+            SoundGuardSecrets.defaultBackendURL
+        )
+        XCTAssertEqual(
+            SoundGuardSecrets.sanitizeBackendURL("http:"),
+            SoundGuardSecrets.defaultBackendURL
+        )
+        XCTAssertEqual(
+            SoundGuardAPI.normalizedBase("https:"),
+            SoundGuardSecrets.defaultBackendURL
+        )
+        XCTAssertEqual(
+            SoundGuardAPI.normalizedBase("http:"),
+            SoundGuardSecrets.defaultBackendURL
+        )
+
+        // Valid URLs are preserved.
+        XCTAssertTrue(SoundGuardSecrets.isValidBackendURL("https://admin.huangliji.tech/v1/hlj/client"))
+        XCTAssertEqual(
+            SoundGuardSecrets.sanitizeBackendURL("https://admin.huangliji.tech/v1/hlj/client"),
+            "https://admin.huangliji.tech/v1/hlj/client"
+        )
+    }
+
     func testRequestBuildsSignedHeaders() throws {
         let config = BackendConfig(
             baseURL: "https://admin.huangliji.tech/v1/hlj/client",

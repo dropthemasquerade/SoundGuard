@@ -37,11 +37,13 @@ enum SoundGuardAPI {
     enum APIError: Error { case badURL, notConfigured }
 
     static func normalizedBase(_ base: String) -> String {
-        var text = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = SoundGuardSecrets.sanitizeBackendURL(base)
         while text.hasSuffix("/") { text.removeLast() }
-        if text.isEmpty { text = SoundGuardSecrets.defaultBackendURL }
+        // sanitizeBackendURL already guarantees a usable host; still append the client prefix
+        // when a caller passes only the gateway origin (e.g. https://admin.huangliji.tech).
         if !text.contains("/v1/hlj/client") { text += "/v1/hlj/client" }
-        return text
+        // Re-validate after appending — never return a host-less string.
+        return SoundGuardSecrets.sanitizeBackendURL(text)
     }
 
     /// Builds a fully signed URLRequest. `path` is relative to the client prefix,

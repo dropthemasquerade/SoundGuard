@@ -102,7 +102,7 @@ struct SettingsView: View {
                                 model.applySpeechLog()
                             }
                         if settings.speechBackendEnabled {
-                            TextField("https://mini.huangliji.tech/v1/hlj/client", text: $settings.speechBackendURL)
+                            TextField("https://admin.huangliji.tech/v1/hlj/client", text: $settings.speechBackendURL)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .font(SGTheme.micro)

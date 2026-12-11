@@ -13,3 +13,6 @@ timeline.xctimeline
 playground.xcworkspace
 .swiftpm/
 server/data/
+
+# Local build-time secrets (never commit)
+Config/Secrets.xcconfig

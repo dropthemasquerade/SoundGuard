@@ -7,6 +7,16 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>仅在你点「使用当前定位」时获取一次位置，用于标记声音/文字样本的来源地点，便于后台搜索。SoundGuard 不会在后台持续追踪你的位置。</string>
+	<key>SGBackendURL</key>
+	<string>$(SG_BACKEND_URL)</string>
+	<key>SGAPIToken</key>
+	<string>$(SG_API_TOKEN)</string>
+	<key>SGSigningSecret</key>
+	<string>$(SG_SIGNING_SECRET)</string>
+	<key>SGBundleID</key>
+	<string>$(SG_BUNDLE_ID)</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

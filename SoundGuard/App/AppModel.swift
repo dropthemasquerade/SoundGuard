@@ -13,6 +13,7 @@ final class AppModel {
     let references: ReferenceAudioService
     let coordinator: MonitoringCoordinator
     let vision: VisualWatch
+    let sync: SyncCenter
 
     var sounds: [ReferenceSound] = []
     var eventLog: [AlarmEvent] = []
@@ -47,10 +48,24 @@ final class AppModel {
         let vision = VisualWatch()
         self.coordinator = coordinator
         self.vision = vision
+        let sync = SyncCenter(settings: settings)
+        self.sync = sync
         vision.matchThreshold = Float(settings.visualSimilarityThreshold)
         vision.onAlarm = { [weak coordinator] name, confidence, proof in
             coordinator?.reportVisualDetection(name: name, confidence: confidence, proof: proof)
         }
+        // Sample-origin location tag flows into every signed upload (t380u).
+        coordinator.locationProvider = { [weak sync] in sync?.locationTag() ?? .none }
+        sync.armedProvider = { [weak coordinator] in coordinator?.phase == .monitoring }
+        sync.phaseProvider = { [weak coordinator] in
+            guard let coordinator else { return "idle" }
+            if coordinator.phase.isAlarmSurface { return "alarm" }
+            if coordinator.phase == .monitoring { return "monitoring" }
+            return "idle"
+        }
+        sync.onReconnectFlush = { [weak coordinator] in coordinator?.flushPendingSpeech() }
+        sync.onDesiredConfig = { [weak self] config in self?.applyRemoteConfig(config) }
+        sync.onRemoteTarget = { [weak self] target, url in self?.importDownloadedTarget(target, from: url) }
         // Heavy work (SwiftData fetch, template rebuild, speech/cloud I/O, permission prompts)
         // runs in bootstrap() after the first frame so launch is not blocked.
     }
@@ -67,6 +82,7 @@ final class AppModel {
             self.refresh()
             await self.coordinator.prepareAsync()
             self.isReady = true
+            self.sync.start()
         }
         bootstrapTask = task
         await task.value
@@ -417,6 +433,55 @@ final class AppModel {
 
     func applyCloudReview() {
         coordinator.applyCloudReview()
+    }
+
+    private var lastAppliedConfigRev: Int64 = -1
+
+    /// Applies a super-admin control push. One-shot silence is always honored; the rest
+    /// applies only when config_rev advances, so polling does not re-arm repeatedly.
+    func applyRemoteConfig(_ config: DeviceDesiredConfig) {
+        if config.silenceAlarm { acknowledge() }
+        guard config.configRev > lastAppliedConfigRev else { return }
+        lastAppliedConfigRev = config.configRev
+        if let keywords = config.keywords {
+            settings.speechAlertTargets = keywords
+        }
+        if let speech = config.speechLogEnabled, speech != settings.speechLogEnabled {
+            settings.speechLogEnabled = speech
+            applySpeechLog()
+        }
+        if let cloud = config.cloudAnalyzeEnabled, cloud != settings.cloudReviewEnabled {
+            settings.cloudReviewEnabled = cloud
+            applyCloudReview()
+        }
+        if let sensitivity = config.sensitivity {
+            settings.similarityThreshold = sensitivity
+            applyDetectionSettings()
+        }
+        if let armed = config.armed {
+            if armed { arm() } else { disarm() }
+        }
+        coordinator.applySpeechBackend()
+    }
+
+    /// Imports a reference target pushed from the super console into the local matching
+    /// engine. Skips when a same-named target already exists.
+    func importDownloadedTarget(_ target: RemoteTarget, from url: URL) {
+        let label = target.name.isEmpty ? "REMOTE TARGET" : target.name
+        if sounds.contains(where: { $0.name == label }) { return }
+        do {
+            let (template, duration) = try references.buildTemplate(from: url, profile: .custom)
+            let data = try references.encode(template)
+            let id = UUID()
+            let fileName = try references.persistCopy(from: url, id: id)
+            _ = try events.insertSound(
+                name: label, duration: duration, fileName: fileName,
+                profile: .custom, templateData: data, makeActive: false
+            )
+            refresh()
+        } catch {
+            banner = error.localizedDescription
+        }
     }
 
     private func tickRecording() {

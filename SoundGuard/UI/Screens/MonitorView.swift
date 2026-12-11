@@ -44,6 +44,33 @@ struct MonitorView: View {
                         .tracking(2)
                         .foregroundStyle(SGTheme.cyan)
                 }
+                if phase == .monitoring || model.sync.pendingCount > 0 {
+                    Text(syncLine)
+                        .font(SGTheme.micro)
+                        .tracking(2)
+                        .foregroundStyle(model.sync.pendingCount > 0 ? SGTheme.magenta : SGTheme.dim)
+                }
+                Menu {
+                    ForEach(LocationTagProvider.presets, id: \.self) { preset in
+                        Button(preset) {
+                            model.sync.location.label = preset
+                            model.sync.persistLocationSettings()
+                        }
+                    }
+                    Button("使用当前定位") {
+                        model.sync.location.useCurrentLocation()
+                        model.sync.persistLocationSettings()
+                    }
+                    Button("清除标签", role: .destructive) {
+                        model.sync.location.label = ""
+                        model.sync.persistLocationSettings()
+                    }
+                } label: {
+                    Text("地点 · \(locationLabelDisplay)")
+                        .font(SGTheme.micro)
+                        .tracking(2)
+                        .foregroundStyle(SGTheme.cyan)
+                }
                 if let quietLine {
                     Text(quietLine)
                         .font(SGTheme.micro)
@@ -193,3 +220,19 @@ struct MonitorView: View {
         }
     }
 }
+
+@MainActor
+extension MonitorView {
+    fileprivate var locationLabelDisplay: String {
+        let label = model.sync.location.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        return label.isEmpty ? "未标记" : label
+    }
+
+    fileprivate var syncLine: String {
+        var parts = ["LINK " + model.sync.connectivity.status.display]
+        if model.sync.pendingCount > 0 { parts.append("待传 \(model.sync.pendingCount)") }
+        parts.append("地点 " + locationLabelDisplay)
+        return parts.joined(separator: " · ")
+    }
+}
+

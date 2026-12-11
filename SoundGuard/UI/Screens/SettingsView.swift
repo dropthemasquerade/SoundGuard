@@ -110,12 +110,20 @@ struct SettingsView: View {
                                 .onChange(of: settings.speechBackendURL) { _, _ in
                                     model.applySpeechLog()
                                 }
-                            SecureField("API TOKEN", text: $settings.speechBackendToken)
+                            SecureField("API TOKEN (Keychain)", text: $settings.speechBackendToken)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .font(SGTheme.micro)
                                 .foregroundStyle(SGTheme.text)
                                 .onChange(of: settings.speechBackendToken) { _, _ in
+                                    model.applySpeechLog()
+                                }
+                            SecureField("SIGNING SECRET (Keychain)", text: $settings.signingSecret)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.text)
+                                .onChange(of: settings.signingSecret) { _, _ in
                                     model.applySpeechLog()
                                 }
                             TextField("ALERT TARGETS (comma keywords)", text: $settings.speechAlertTargets)
@@ -138,7 +146,107 @@ struct SettingsView: View {
                     }
                     .tint(SGTheme.cyan)
 
+                    panel("CONNECTIVITY") {
+                        HStack {
+                            Text("STATUS")
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.dim)
+                            Spacer()
+                            Text(model.sync.connectivity.status.display)
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.cyan)
+                        }
+                        if let rtt = model.sync.connectivity.rttMs {
+                            Text("延迟 \(rtt) ms")
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.dim)
+                        }
+                        Text("待传 \(model.sync.pendingCount) 条")
+                            .font(SGTheme.micro)
+                            .foregroundStyle(model.sync.pendingCount > 0 ? SGTheme.magenta : SGTheme.dim)
+                        if let at = model.sync.lastSyncAt {
+                            Text("最近同步 \(at.formatted(.dateTime.hour().minute().second()))")
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.dim)
+                        }
+                        if let err = model.sync.connectivity.lastError {
+                            Text(err)
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.magenta)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        HStack(spacing: 12) {
+                            Button("检测连通性") {
+                                Task { await model.sync.checkConnectivity() }
+                            }
+                            .font(SGTheme.micro)
+                            .foregroundStyle(SGTheme.cyan)
+                            Button("立即同步") {
+                                Task { await model.sync.syncNow() }
+                            }
+                            .font(SGTheme.micro)
+                            .foregroundStyle(SGTheme.cyan)
+                        }
+                        Text("弱网时音频自动切成 64KB 分片续传，断网恢复后自动补传，只有服务端确认成功才出队。")
+                            .font(SGTheme.micro)
+                            .foregroundStyle(SGTheme.dim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .tint(SGTheme.cyan)
+
+                    panel("SAMPLE LOCATION") {
+                        Text("每条文字 / 音频样本都会带上这个地点标记，方便后台按位置搜索。")
+                            .font(SGTheme.micro)
+                            .foregroundStyle(SGTheme.dim)
+                            .fixedSize(horizontal: false, vertical: true)
+                        TextField("当前位置标签（如 客厅 / 前门 / 车间）", text: Binding(
+                            get: { model.sync.location.label },
+                            set: { newValue in
+                                model.sync.location.label = newValue
+                                model.sync.persistLocationSettings()
+                            }
+                        ))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(SGTheme.micro)
+                        .foregroundStyle(SGTheme.text)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(LocationTagProvider.presets, id: \.self) { preset in
+                                    Button(preset) {
+                                        model.sync.location.label = preset
+                                        model.sync.persistLocationSettings()
+                                    }
+                                    .font(SGTheme.micro)
+                                    .foregroundStyle(model.sync.location.label == preset ? SGTheme.bg : SGTheme.cyan)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(model.sync.location.label == preset ? SGTheme.cyan : Color.clear, in: Capsule())
+                                    .overlay(Capsule().stroke(SGTheme.cyan.opacity(0.5)))
+                                }
+                            }
+                        }
+                        Button("使用当前定位（仅本次请求授权）") {
+                            model.sync.location.useCurrentLocation()
+                            model.sync.persistLocationSettings()
+                        }
+                        .font(SGTheme.micro)
+                        .foregroundStyle(SGTheme.magenta)
+                        if !model.sync.location.statusText.isEmpty {
+                            Text(model.sync.location.statusText)
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.dim)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Text("启动时不会强制弹定位授权框；仅在点「使用当前定位」时请求一次 WhenInUse，并附带经纬度与反解析地点名。")
+                            .font(SGTheme.micro)
+                            .foregroundStyle(SGTheme.dim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .tint(SGTheme.cyan)
+
                     panel("CLOUD REVIEW") {
+
                         Toggle("SEND NEAR MISSES FOR REVIEW", isOn: $settings.cloudReviewEnabled)
                             .onChange(of: settings.cloudReviewEnabled) { _, _ in
                                 model.applyCloudReview()

@@ -117,7 +117,7 @@ final class SettingsStore {
         return manual.isEmpty
     }
 
-    static func resolveSecret(_ stored: String, bundled: String) -> String {
+    nonisolated static func resolveSecret(_ stored: String, bundled: String) -> String {
         let trimmed = stored.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? bundled : trimmed
     }

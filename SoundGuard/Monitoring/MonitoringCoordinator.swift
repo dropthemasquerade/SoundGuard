@@ -243,7 +243,8 @@ final class MonitoringCoordinator {
             speechStore.update(entry)
             guard generation == self.speechGeneration else { return }
             self.speechLogs = speechStore.load()
-            if self.settings.speechBackendEnabled {
+            // t388u: SAVE CONVERSATIONS implies upload; device token always satisfies hasCredentials.
+            if self.settings.speechBackendEnabled || self.settings.speechLogEnabled {
                 self.uploadSpeech(entry)
             }
         }
@@ -579,6 +580,18 @@ final class MonitoringCoordinator {
         // Ignored detections (already alarming, or outside the window) must not leave a clip.
         guard activeAlarm?.id == snapshot.id else { return }
         TriggerClipStore.save(samples: clip, id: snapshot.id)
+        // t388u: target hits must also land in Speech Log + API when local save is on,
+        // without waiting for the 5s conversation segment / voice formant gate.
+        if settings.speechLogEnabled || settings.listenKinds.contains(.voice), !clip.isEmpty {
+            let now = Date()
+            let duration = max(0.3, Double(clip.count) / ConversationRecorder.sampleRate)
+            ingestConversation(ConversationClip(
+                samples: clip,
+                frames: [DialogueFrame(time: 0, energy: 0.01, pitchHz: 0, pitchConfidence: 0, speech: true)],
+                startedAt: now.addingTimeInterval(-duration),
+                endedAt: now
+            ))
+        }
     }
 
     private func dispatch(_ event: AppEvent) {
@@ -725,8 +738,9 @@ final class MonitoringCoordinator {
         try session.configureForMonitoring()
         matching.resetSession()
         matching.discardRecentAudio()
-        // Queue after the resets so this session records speech even when SAVE CONVERSATIONS was off.
+        // Always record while armed (t388u). ensureEnabled survives the resets above.
         matching.setSpeechLog(enabled: true)
+        matching.ensureSpeechLogEnabled()
         DialogueTranscriber.requestAccess()
         if reload {
             // Kick async reload; matching already has the last target if any.
@@ -889,6 +903,12 @@ final class MatchingPipeline: @unchecked Sendable {
         }
     }
 
+    func ensureSpeechLogEnabled() {
+        queue.async { [self] in
+            conversations.ensureEnabled()
+        }
+    }
+
     func finishConversation(completion: @escaping (ConversationClip?) -> Void) {
         queue.async { [self] in
             completion(conversations.finish(now: Date()))
@@ -943,7 +963,7 @@ final class MatchingPipeline: @unchecked Sendable {
             detection.resetSession()
             closeReview()
             closeListen()
-            conversations.reset()
+            // Do not reset conversations here; arm path uses discardRecentAudio for a clean slate.
         }
     }
 
@@ -964,7 +984,7 @@ final class MatchingPipeline: @unchecked Sendable {
             detection.resetSession()
             closeReview()
             closeListen()
-            conversations.reset()
+            // Keep conversations buffer — wiping here dropped Frank's SAVE CONVERSATIONS clips (t388u).
         }
     }
 

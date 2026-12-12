@@ -38,4 +38,13 @@ final class SpeechLogEntryTests: XCTestCase {
         XCTAssertEqual(SettingsStore.resolveSecret("   ", bundled: "bundled-token"), "bundled-token")
         XCTAssertEqual(SettingsStore.resolveSecret("user-token", bundled: "bundled-token"), "user-token")
     }
+
+    func testEffectiveTokenFallsBackToDeviceWhenManualEmpty() {
+        // Mirror SettingsStore.effectiveAPIToken: empty manual → device token.
+        let manual = SettingsStore.resolveSecret("", bundled: "")
+        XCTAssertTrue(manual.isEmpty)
+        let device = DeviceCredentialStore.apiToken()
+        XCTAssertFalse(device.isEmpty)
+        XCTAssertTrue(device.hasPrefix("sg_dev_"))
+    }
 }

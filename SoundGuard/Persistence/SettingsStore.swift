@@ -97,17 +97,24 @@ final class SettingsStore {
 
     /// Token actually used for sync: Settings/Keychain value, else Info.plist bundled token.
     var effectiveAPIToken: String {
-        Self.resolveSecret(speechBackendToken, bundled: SoundGuardSecrets.bundledAPIToken)
+        let manual = Self.resolveSecret(speechBackendToken, bundled: SoundGuardSecrets.bundledAPIToken)
+        if !manual.isEmpty { return manual }
+        return DeviceCredentialStore.apiToken()
     }
 
-    /// Signing secret actually used for HMAC: Settings/Keychain value, else bundled.
+    /// Signing secret may be empty — per-device TOFU auth does not require HMAC.
     var effectiveSigningSecret: String {
         Self.resolveSecret(signingSecret, bundled: SoundGuardSecrets.bundledSigningSecret)
     }
 
-    /// True when neither Settings nor the build-time xcconfig supplied a token.
+    /// Always true after install: device unique token is auto-generated in Keychain.
     var hasBundledOrStoredCredentials: Bool {
         !effectiveAPIToken.isEmpty
+    }
+
+    var usesAutoDeviceToken: Bool {
+        let manual = Self.resolveSecret(speechBackendToken, bundled: SoundGuardSecrets.bundledAPIToken)
+        return manual.isEmpty
     }
 
     static func resolveSecret(_ stored: String, bundled: String) -> String {
@@ -205,11 +212,11 @@ final class SettingsStore {
         cloudReviewEnabled = defaults.object(forKey: Keys.cloudReview) as? Bool ?? false
         cloudReviewURL = defaults.string(forKey: Keys.cloudReviewURL) ?? ""
         cloudReviewToken = defaults.string(forKey: Keys.cloudReviewToken) ?? ""
+        let keychainDevice = DeviceCredentialStore.deviceID()
         let storedDevice = defaults.string(forKey: Keys.cloudDevice) ?? ""
-        if storedDevice.isEmpty {
-            let created = UUID().uuidString
-            cloudDeviceID = created
-            defaults.set(created, forKey: Keys.cloudDevice)
+        if storedDevice.isEmpty || storedDevice != keychainDevice {
+            cloudDeviceID = keychainDevice
+            defaults.set(keychainDevice, forKey: Keys.cloudDevice)
         } else {
             cloudDeviceID = storedDevice
         }
@@ -245,8 +252,11 @@ final class SettingsStore {
             keychainToken.isEmpty ? legacyToken : keychainToken,
             bundled: SoundGuardSecrets.bundledAPIToken
         )
-        speechBackendToken = seedToken
-        if !seedToken.isEmpty {
+        if seedToken.isEmpty {
+            speechBackendToken = ""
+            _ = DeviceCredentialStore.apiToken()
+        } else {
+            speechBackendToken = seedToken
             SoundGuardKeychain.set(seedToken, for: SoundGuardKeychain.Account.apiToken)
         }
         if !legacyToken.isEmpty {

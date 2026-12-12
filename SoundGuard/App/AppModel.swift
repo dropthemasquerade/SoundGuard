@@ -56,6 +56,16 @@ final class AppModel {
         }
         // Sample-origin location tag flows into every signed upload (t380u).
         coordinator.locationProvider = { [weak sync] in sync?.locationTag() ?? .none }
+        coordinator.speechAudioUploader = { [weak sync] samples, entry in
+            guard let sync else { return false }
+            return await sync.enqueueAudio(
+                samples: samples,
+                capturedAt: entry.endedAt,
+                transcript: entry.plainTranscript,
+                locale: entry.locale,
+                clientRecordID: entry.id.uuidString
+            )
+        }
         sync.armedProvider = { [weak coordinator] in coordinator?.phase == .monitoring }
         sync.phaseProvider = { [weak coordinator] in
             guard let coordinator else { return "idle" }
@@ -171,6 +181,11 @@ final class AppModel {
     func playTrigger(id: UUID) {
         guard TriggerClipStore.exists(id) else { return }
         play(url: TriggerClipStore.url(for: id), soundID: id, tone: nil)
+    }
+
+    func playSpeechClip(id: UUID) {
+        guard SpeechClipStore.exists(id) else { return }
+        play(url: SpeechClipStore.url(for: id), soundID: id, tone: nil)
     }
 
     func previewAlarmTone(_ tone: AlarmTone) {

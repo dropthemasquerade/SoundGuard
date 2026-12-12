@@ -78,6 +78,14 @@ final class ConnectivityMonitor {
             lastError = "无网络连接"
             return
         }
+        let tokenMissing = config.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let secretMissing = config.signingSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if tokenMissing {
+            status = .authFailed
+            authOK = false
+            lastError = "未配置 API Token：请在 Config/Secrets.xcconfig 填写 SG_API_TOKEN 后重新编译，或在设置里粘贴 Token"
+            return
+        }
         guard let request = SoundGuardAPI.request(
             config: config, method: "GET", path: "soundguard/ping"
         ) else {
@@ -95,7 +103,11 @@ final class ConnectivityMonitor {
             if response.status == 401 || response.status == 403 {
                 status = .authFailed
                 authOK = false
-                lastError = "鉴权失败 (HTTP \(response.status))"
+                if secretMissing {
+                    lastError = "鉴权失败 (HTTP \(response.status))：SG_SIGNING_SECRET 为空或与服务器不一致。请在 Config/Secrets.xcconfig 填写后重新编译"
+                } else {
+                    lastError = "鉴权失败 (HTTP \(response.status))：Token / 签名密钥与服务器 soundguard.api_token / signing_secret 不一致，或 Bundle Id 未在白名单"
+                }
             } else if response.ok {
                 authOK = true
                 lastError = nil

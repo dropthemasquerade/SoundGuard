@@ -27,7 +27,7 @@ struct MonitorView: View {
                                 .tracking(2)
                                 .foregroundStyle(SGTheme.magenta)
                         }
-                        if model.settings.speechLogEnabled, phase == .monitoring {
+                        if (model.settings.speechLogEnabled || model.settings.listenKinds.contains(.voice)), phase == .monitoring {
                             Text(model.coordinator.speechLogs.contains { $0.uploadState == "transcribing" } ? "TRANSCRIBING" : "ALL SPEECH")
                                 .font(SGTheme.micro)
                                 .tracking(2)

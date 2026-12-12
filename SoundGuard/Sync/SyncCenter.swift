@@ -46,8 +46,8 @@ final class SyncCenter {
     func currentConfig() -> BackendConfig {
         BackendConfig(
             baseURL: settings.speechBackendURL,
-            token: settings.speechBackendToken,
-            signingSecret: settings.signingSecret,
+            token: settings.effectiveAPIToken,
+            signingSecret: settings.effectiveSigningSecret,
             bundleID: SoundGuardSecrets.configuredBundleID,
             deviceID: settings.cloudDeviceID,
             enabled: settings.speechBackendEnabled
@@ -148,12 +148,14 @@ final class SyncCenter {
     // MARK: - Audio upload queue
 
     /// Stages an audio sample durably and attempts upload. Survives restart / weak net.
+    @discardableResult
     func enqueueAudio(samples: [Float],
                       capturedAt: Date = Date(),
                       transcript: String = "",
                       targets: String? = nil,
-                      locale: String = "zh-CN") async {
-        let clientRecordID = UUID().uuidString
+                      locale: String = "zh-CN",
+                      clientRecordID: String? = nil) async -> Bool {
+        let clientRecordID = (clientRecordID?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
         let wav = WaveFile.encode(samples: samples)
         let fileName = await queue.stageAudio(wav, clientRecordID: clientRecordID)
         let device = DeviceProfile.capture(deviceID: settings.cloudDeviceID)
@@ -176,6 +178,10 @@ final class SyncCenter {
         await queue.enqueue(item)
         await refreshPendingCount()
         await processQueue(config: currentConfig())
+        // True when the durable queue no longer holds this id (server confirmed or dropped).
+        let remaining = await queue.all().contains { $0.clientRecordID == clientRecordID }
+        await refreshPendingCount()
+        return !remaining
     }
 
     /// Drains the durable queue, uploading each item with resumable chunks.

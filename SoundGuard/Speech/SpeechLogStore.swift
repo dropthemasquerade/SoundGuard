@@ -1,33 +1,116 @@
 import Foundation
 
 struct SpeechLogEntry: Codable, Equatable, Identifiable, Sendable {
+    /// Shown in the SPEECH LOG UI when on-device ASR produced no usable text.
+    static let audioOnlyPlaceholder = "（仅音频 / 未转译出文字）"
+
     var id: UUID
     var startedAt: Date
     var endedAt: Date
     var locale: String
     var speakerCount: Int
     var turns: [DialogueTurn]
-    /// `pending` means a later uploader may send this text. `uploaded` / `failed` after backend pass.
+    /// pending / uploaded / failed / transcribing
     var uploadState: String
     /// Server alert id when the backend returned a hit.
     var remoteAlertID: String?
     var analysisSummary: String?
+    /// True when a WAV clip was saved beside this entry (playback + audio sync).
+    var audioSaved: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id, startedAt, endedAt, locale, speakerCount, turns
+        case uploadState, remoteAlertID, analysisSummary, audioSaved
+    }
+
+    init(
+        id: UUID,
+        startedAt: Date,
+        endedAt: Date,
+        locale: String,
+        speakerCount: Int,
+        turns: [DialogueTurn],
+        uploadState: String,
+        remoteAlertID: String? = nil,
+        analysisSummary: String? = nil,
+        audioSaved: Bool = false
+    ) {
+        self.id = id
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.locale = locale
+        self.speakerCount = speakerCount
+        self.turns = turns
+        self.uploadState = uploadState
+        self.remoteAlertID = remoteAlertID
+        self.analysisSummary = analysisSummary
+        self.audioSaved = audioSaved
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        startedAt = try c.decode(Date.self, forKey: .startedAt)
+        endedAt = try c.decode(Date.self, forKey: .endedAt)
+        locale = try c.decode(String.self, forKey: .locale)
+        speakerCount = try c.decode(Int.self, forKey: .speakerCount)
+        turns = try c.decode([DialogueTurn].self, forKey: .turns)
+        uploadState = try c.decode(String.self, forKey: .uploadState)
+        remoteAlertID = try c.decodeIfPresent(String.self, forKey: .remoteAlertID)
+        analysisSummary = try c.decodeIfPresent(String.self, forKey: .analysisSummary)
+        audioSaved = try c.decodeIfPresent(Bool.self, forKey: .audioSaved) ?? false
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(startedAt, forKey: .startedAt)
+        try c.encode(endedAt, forKey: .endedAt)
+        try c.encode(locale, forKey: .locale)
+        try c.encode(speakerCount, forKey: .speakerCount)
+        try c.encode(turns, forKey: .turns)
+        try c.encode(uploadState, forKey: .uploadState)
+        try c.encodeIfPresent(remoteAlertID, forKey: .remoteAlertID)
+        try c.encodeIfPresent(analysisSummary, forKey: .analysisSummary)
+        try c.encode(audioSaved, forKey: .audioSaved)
+    }
+
+    var isAudioOnly: Bool {
+        let parts = turns.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if parts.isEmpty { return true }
+        return parts.allSatisfy {
+            $0 == Self.audioOnlyPlaceholder || $0 == "NO TRANSCRIPT" || $0 == "…"
+        }
+    }
+
+    /// Plain text for client-api upload. Empty when ASR failed / audio-only.
+    var plainTranscript: String {
+        if isAudioOnly { return "" }
+        return turns
+            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0 != "…" }
+            .joined(separator: " ")
+    }
 
     var text: String {
-        let lines = turns.map { "SPEAKER \($0.speaker)  \($0.text)" }
-        return lines.isEmpty ? "NO TRANSCRIPT" : lines.joined(separator: "\n")
+        if isAudioOnly { return Self.audioOnlyPlaceholder }
+        let lines = turns.map { "SPEAKER ($0.speaker)  ($0.text)" }
+        return lines.isEmpty ? Self.audioOnlyPlaceholder : lines.joined(separator: "
+")
     }
 
     func logBlock(stamp: String) -> String {
-        var lines = ["--- \(stamp) \(id.uuidString) speakers=\(speakerCount) upload=\(uploadState)"]
-        if turns.isEmpty {
-            lines.append("NO TRANSCRIPT")
+        var lines = ["--- (stamp) (id.uuidString) speakers=(speakerCount) upload=(uploadState) audio=(audioSaved)"]
+        if isAudioOnly {
+            lines.append(Self.audioOnlyPlaceholder)
         } else {
             for turn in turns {
                 lines.append(String(format: "SPEAKER %d  %.1f-%.1fs  %@", turn.speaker, turn.start, turn.end, turn.text))
             }
         }
-        return lines.joined(separator: "\n")
+        return lines.joined(separator: "
+")
     }
 }
 
@@ -74,7 +157,7 @@ final class SpeechLogStore: @unchecked Sendable {
     }
 
     func pendingUploads() -> [SpeechLogEntry] {
-        load().filter { $0.uploadState == "pending" }
+        load().filter { $0.uploadState == "pending" || $0.uploadState == "failed" }
     }
 
     func append(_ entry: SpeechLogEntry) {
@@ -149,6 +232,7 @@ final class SpeechLogStore: @unchecked Sendable {
         ioQueue.async { [directory] in
             _ = generation
             try? FileManager.default.removeItem(at: directory)
+            SpeechClipStore.deleteAll()
         }
     }
 

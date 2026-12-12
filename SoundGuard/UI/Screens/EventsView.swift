@@ -67,7 +67,7 @@ struct EventsView: View {
     private var speechList: some View {
         Group {
             if model.coordinator.speechLogs.isEmpty {
-                empty("NO CONVERSATIONS YET", "Turn on SPEECH LOG in SYS, then arm listening. Every voice is stored, even when it does not match the target. Mandarin is recognized first. A pause stores the words. Up to \(DialogueSegmenter.maxSpeakers) speakers are labeled. The text stays on this iPhone until a later upload.")
+                empty("NO CONVERSATIONS YET", "Select VOICE under LISTEN FOR (or turn on SPEECH LOG), then arm listening. Every voiced segment is stored and synced even when ASR fails or the target does not match. Empty transcripts show as audio-only with playback.")
             } else {
                 ScrollView {
                     VStack(spacing: 12) {
@@ -113,7 +113,7 @@ struct EventsView: View {
     private func speechCard(_ entry: SpeechLogEntry) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("\(entry.speakerCount) SPEAKERS")
+                Text(entry.isAudioOnly ? "AUDIO ONLY" : "\(entry.speakerCount) SPEAKERS")
                     .font(.system(size: 16, weight: .bold, design: .monospaced))
                     .foregroundStyle(SGTheme.text)
                 Spacer()
@@ -124,8 +124,23 @@ struct EventsView: View {
             row("HEARD", Self.stamp.string(from: entry.startedAt))
             Text(entry.text)
                 .font(SGTheme.micro)
-                .foregroundStyle(SGTheme.text)
+                .foregroundStyle(entry.isAudioOnly ? SGTheme.dim : SGTheme.text)
                 .fixedSize(horizontal: false, vertical: true)
+            if entry.audioSaved || SpeechClipStore.exists(entry.id) {
+                Button(model.previewingID == entry.id ? "STOP CLIP" : "PLAY CLIP") {
+                    if model.previewingID == entry.id {
+                        model.stopPreview()
+                    } else {
+                        model.playSpeechClip(id: entry.id)
+                    }
+                }
+                .font(SGTheme.micro)
+                .foregroundStyle(SGTheme.cyan)
+            } else {
+                Text("NO CLIP")
+                    .font(SGTheme.micro)
+                    .foregroundStyle(SGTheme.dim)
+            }
         }
         .padding(14)
         .neonPanel(SGTheme.blue)

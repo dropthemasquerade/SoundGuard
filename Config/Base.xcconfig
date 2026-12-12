@@ -1,0 +1,16 @@
+// SoundGuard shared build settings (tracked in git).
+// Do NOT put real tokens here — this file is public.
+//
+// Local secrets go in Config/Secrets.xcconfig (gitignored). The optional include
+// below loads it automatically when present; CI builds without it still succeed.
+//
+// IMPORTANT: In .xcconfig, "//" starts a line comment. Write https URLs as
+//   https:/$()/host/...
+// so the empty $() breaks the comment token.
+
+SG_BACKEND_URL = https:/$()/admin.huangliji.tech/v1/hlj/client
+SG_BUNDLE_ID = com.dropthemasquerade.SoundGuard
+SG_API_TOKEN =
+SG_SIGNING_SECRET =
+
+#include? "Secrets.xcconfig"

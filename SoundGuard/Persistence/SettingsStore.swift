@@ -82,10 +82,37 @@ final class SettingsStore {
         didSet { defaults.set(speechBackendURL, forKey: Keys.speechBackendURL) }
     }
     var speechBackendToken: String {
-        didSet { SoundGuardKeychain.set(speechBackendToken, for: SoundGuardKeychain.Account.apiToken) }
+        didSet {
+            // Empty Settings override falls back to the compile-time bundled token (t383u).
+            let effective = Self.resolveSecret(speechBackendToken, bundled: SoundGuardSecrets.bundledAPIToken)
+            SoundGuardKeychain.set(effective, for: SoundGuardKeychain.Account.apiToken)
+        }
     }
     var signingSecret: String {
-        didSet { SoundGuardKeychain.set(signingSecret, for: SoundGuardKeychain.Account.signingSecret) }
+        didSet {
+            let effective = Self.resolveSecret(signingSecret, bundled: SoundGuardSecrets.bundledSigningSecret)
+            SoundGuardKeychain.set(effective, for: SoundGuardKeychain.Account.signingSecret)
+        }
+    }
+
+    /// Token actually used for sync: Settings/Keychain value, else Info.plist bundled token.
+    var effectiveAPIToken: String {
+        Self.resolveSecret(speechBackendToken, bundled: SoundGuardSecrets.bundledAPIToken)
+    }
+
+    /// Signing secret actually used for HMAC: Settings/Keychain value, else bundled.
+    var effectiveSigningSecret: String {
+        Self.resolveSecret(signingSecret, bundled: SoundGuardSecrets.bundledSigningSecret)
+    }
+
+    /// True when neither Settings nor the build-time xcconfig supplied a token.
+    var hasBundledOrStoredCredentials: Bool {
+        !effectiveAPIToken.isEmpty
+    }
+
+    static func resolveSecret(_ stored: String, bundled: String) -> String {
+        let trimmed = stored.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? bundled : trimmed
     }
     var sampleLocationLabel: String {
         didSet { defaults.set(sampleLocationLabel, forKey: Keys.sampleLocationLabel) }
@@ -199,18 +226,27 @@ final class SettingsStore {
         } else {
             speechBackendURL = storedURL
         }
+        // Prefer Keychain, then legacy UserDefaults, then compile-time bundled secrets.
+        // Empty values always fall through to a non-empty bundled token so a freshly
+        // installed internal build can sync without typing credentials (t383u).
         let keychainToken = SoundGuardKeychain.get(SoundGuardKeychain.Account.apiToken)
-        if !keychainToken.isEmpty {
-            speechBackendToken = keychainToken
-        } else {
-            let legacyToken = defaults.string(forKey: Keys.speechBackendToken) ?? ""
-            let seedToken = legacyToken.isEmpty ? SoundGuardSecrets.bundledAPIToken : legacyToken
-            speechBackendToken = seedToken
-            if !seedToken.isEmpty { SoundGuardKeychain.set(seedToken, for: SoundGuardKeychain.Account.apiToken) }
-            if !legacyToken.isEmpty { defaults.removeObject(forKey: Keys.speechBackendToken) }
+        let legacyToken = defaults.string(forKey: Keys.speechBackendToken) ?? ""
+        let seedToken = Self.resolveSecret(
+            keychainToken.isEmpty ? legacyToken : keychainToken,
+            bundled: SoundGuardSecrets.bundledAPIToken
+        )
+        speechBackendToken = seedToken
+        if !seedToken.isEmpty {
+            SoundGuardKeychain.set(seedToken, for: SoundGuardKeychain.Account.apiToken)
+        }
+        if !legacyToken.isEmpty {
+            defaults.removeObject(forKey: Keys.speechBackendToken)
         }
         let keychainSecret = SoundGuardKeychain.get(SoundGuardKeychain.Account.signingSecret)
-        signingSecret = keychainSecret.isEmpty ? SoundGuardSecrets.bundledSigningSecret : keychainSecret
+        signingSecret = Self.resolveSecret(keychainSecret, bundled: SoundGuardSecrets.bundledSigningSecret)
+        if !signingSecret.isEmpty {
+            SoundGuardKeychain.set(signingSecret, for: SoundGuardKeychain.Account.signingSecret)
+        }
         sampleLocationLabel = defaults.string(forKey: Keys.sampleLocationLabel) ?? ""
         useDeviceLocation = defaults.object(forKey: Keys.useDeviceLocation) as? Bool ?? false
         speechAlertTargets = defaults.string(forKey: Keys.speechTargets) ?? ""

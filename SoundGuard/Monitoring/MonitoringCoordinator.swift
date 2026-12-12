@@ -162,7 +162,14 @@ final class MonitoringCoordinator {
     /// Supplies the current sample-origin location tag (set by AppModel from SyncCenter).
     var locationProvider: (() -> LocationTag)?
     /// Uploads speech audio clips through SyncCenter chunked queue (set by AppModel).
-    var speechAudioUploader: (([Float], SpeechLogEntry) async -> Bool)?
+    var speechAudioUploader: ((Data, SpeechLogEntry) async -> SyncCenter.EnqueueResult)?
+
+    /// SyncCenter finished a queued clip (client_record_id == SpeechLogEntry.id).
+    func speechUploadFinished(clientRecordID: String) {
+        guard let id = UUID(uuidString: clientRecordID) else { return }
+        speechStore.markUploaded(id: id, remoteAlertID: nil, summary: nil)
+        speechLogs = speechStore.load()
+    }
 
     func applySpeechBackend() {
         speechBackend.configure(
@@ -267,9 +274,17 @@ final class MonitoringCoordinator {
             guard let self else { return }
             // Prefer audio sync (supports empty transcript). Fall back to text-only when no clip.
             if entry.audioSaved || SpeechClipStore.exists(entry.id),
-               let samples = SpeechClipStore.loadSamples(entry.id),
+               let wav = SpeechClipStore.loadWAV(entry.id),
                let uploader = self.speechAudioUploader {
-                let ok = await uploader(samples, entry)
+                // Upload the exact saved WAV bytes (no re-decode that could silently return nil).
+                let outcome = await uploader(wav, entry)
+                if outcome == .queued {
+                    // Durable in the sync queue; SyncCenter retries and reports back via speechUploadFinished.
+                    self.speechStore.markQueued(id: entry.id)
+                    self.speechLogs = self.speechStore.load()
+                    return
+                }
+                let ok = outcome == .uploaded
                 if ok {
                     self.speechStore.markUploaded(
                         id: entry.id,
@@ -432,9 +447,12 @@ final class MonitoringCoordinator {
 
     func prepareForPreview() throws {
         if capture.isRunning || standby.isRunning {
+            // Session is already playAndRecord; just make sure output is the speaker, not the earpiece.
+            session.routeToSpeaker()
             return
         }
         try session.keepCurrentSessionForPlayback()
+        session.routeToSpeaker()
     }
 
     func preparePlaybackSession() throws {

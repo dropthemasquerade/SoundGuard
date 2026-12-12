@@ -56,10 +56,11 @@ final class AppModel {
         }
         // Sample-origin location tag flows into every signed upload (t380u).
         coordinator.locationProvider = { [weak sync] in sync?.locationTag() ?? .none }
-        coordinator.speechAudioUploader = { [weak sync] samples, entry in
-            guard let sync else { return false }
+        coordinator.speechAudioUploader = { [weak sync] wav, entry in
+            guard let sync else { return .queued }
             return await sync.enqueueAudio(
-                samples: samples,
+                samples: [],
+                wav: wav,
                 capturedAt: entry.endedAt,
                 transcript: entry.plainTranscript,
                 locale: entry.locale,
@@ -73,6 +74,7 @@ final class AppModel {
             if coordinator.phase == .monitoring { return "monitoring" }
             return "idle"
         }
+        sync.onUploaded = { [weak coordinator] id in coordinator?.speechUploadFinished(clientRecordID: id) }
         sync.onReconnectFlush = { [weak coordinator] in coordinator?.flushPendingSpeech() }
         sync.onDesiredConfig = { [weak self] config in self?.applyRemoteConfig(config) }
         sync.onRemoteTarget = { [weak self] target, url in self?.importDownloadedTarget(target, from: url) }
@@ -194,7 +196,14 @@ final class AppModel {
     }
 
     func playSpeechClip(id: UUID) {
-        guard SpeechClipStore.exists(id) else { return }
+        guard SpeechClipStore.exists(id) else {
+            banner = "Clip file is missing on this device."
+            return
+        }
+        guard SpeechClipStore.ensureAudible(id) else {
+            banner = "This clip is silent or its WAV file is damaged."
+            return
+        }
         play(url: SpeechClipStore.url(for: id), soundID: id, tone: nil)
     }
 

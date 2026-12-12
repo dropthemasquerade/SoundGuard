@@ -97,7 +97,9 @@
 		1A3BC078FF877751BAFEEDAC /* SoundMatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37820C47C13D4F30FD816D18 /* SoundMatcherTests.swift */; };
 		28275D8DBB78271FC0153F41 /* SpeechLogEntryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB846D7350D79A264EB55B0A /* SpeechLogEntryTests.swift */; };
 		DEA587EF6D53964AEDD0B6B9 /* SpeechLogStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAA4122D70630EA93C781669 /* SpeechLogStoreTests.swift */; };
+		AEAD6792A54CFE04D931905C /* SyncUploadChainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 423EFA70D9319C53A28443A3 /* SyncUploadChainTests.swift */; };
 		8DCC743065DFF2D550E771E1 /* VisualWatchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17D494F95851CA57CDEEED4 /* VisualWatchTests.swift */; };
+		4356AAFF62A285A5480DA7AF /* WaveFileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB4BD64B1A49818A558B0FA5 /* WaveFileTests.swift */; };
 		E24B50469CDCB81C9F0BF744 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 976A0EAA5C32531DB383BD79 /* Assets.xcassets */; };
 		95069C9CA5D7018EED222AC8 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 47FCF36E99BAB9DA7DB4AF06 /* PrivacyInfo.xcprivacy */; };
 		FF4F1F358B424F2E88F7EAEF /* alarm_loop.wav in Resources */ = {isa = PBXBuildFile; fileRef = 8AF10417F2F7AF0AC163E504 /* alarm_loop.wav */; };
@@ -204,7 +206,9 @@
 		37820C47C13D4F30FD816D18 /* SoundMatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundMatcherTests.swift; sourceTree = "<group>"; };
 		BB846D7350D79A264EB55B0A /* SpeechLogEntryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechLogEntryTests.swift; sourceTree = "<group>"; };
 		DAA4122D70630EA93C781669 /* SpeechLogStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechLogStoreTests.swift; sourceTree = "<group>"; };
+		423EFA70D9319C53A28443A3 /* SyncUploadChainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncUploadChainTests.swift; sourceTree = "<group>"; };
 		F17D494F95851CA57CDEEED4 /* VisualWatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisualWatchTests.swift; sourceTree = "<group>"; };
+		FB4BD64B1A49818A558B0FA5 /* WaveFileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaveFileTests.swift; sourceTree = "<group>"; };
 		976A0EAA5C32531DB383BD79 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		47FCF36E99BAB9DA7DB4AF06 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		8AF10417F2F7AF0AC163E504 /* alarm_loop.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = alarm_loop.wav; sourceTree = "<group>"; };
@@ -499,7 +503,9 @@
 				37820C47C13D4F30FD816D18 /* SoundMatcherTests.swift */,
 				BB846D7350D79A264EB55B0A /* SpeechLogEntryTests.swift */,
 				DAA4122D70630EA93C781669 /* SpeechLogStoreTests.swift */,
+				423EFA70D9319C53A28443A3 /* SyncUploadChainTests.swift */,
 				F17D494F95851CA57CDEEED4 /* VisualWatchTests.swift */,
+				FB4BD64B1A49818A558B0FA5 /* WaveFileTests.swift */,
 			);
 			path = SoundGuardTests;
 			sourceTree = "<group>";
@@ -702,7 +708,9 @@
 				1A3BC078FF877751BAFEEDAC /* SoundMatcherTests.swift in Sources */,
 				28275D8DBB78271FC0153F41 /* SpeechLogEntryTests.swift in Sources */,
 				DEA587EF6D53964AEDD0B6B9 /* SpeechLogStoreTests.swift in Sources */,
+				AEAD6792A54CFE04D931905C /* SyncUploadChainTests.swift in Sources */,
 				8DCC743065DFF2D550E771E1 /* VisualWatchTests.swift in Sources */,
+				4356AAFF62A285A5480DA7AF /* WaveFileTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

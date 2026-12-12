@@ -205,6 +205,26 @@ final class SpeechLogStore: @unchecked Sendable {
         persistAsync(snapshot, generation: generation)
     }
 
+    func markQueued(id: UUID) {
+        setState(id: id, state: "queued")
+    }
+
+    private func setState(id: UUID, state: String) {
+        lock.lock()
+        var items = cache ?? readFromDisk()
+        guard let index = items.firstIndex(where: { $0.id == id }) else {
+            lock.unlock()
+            return
+        }
+        items[index].uploadState = state
+        cache = items
+        writeGeneration += 1
+        let generation = writeGeneration
+        let snapshot = items
+        lock.unlock()
+        persistAsync(snapshot, generation: generation)
+    }
+
     func markFailed(id: UUID) {
         lock.lock()
         var items = cache ?? readFromDisk()

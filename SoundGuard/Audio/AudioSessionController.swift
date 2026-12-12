@@ -23,6 +23,17 @@ final class AudioSessionController {
         try configureForPlayback()
     }
 
+    /// Clip playback must come out of the loud speaker, never the earpiece, even while the
+    /// monitoring engine keeps the session in playAndRecord (t394u). Safe to call repeatedly.
+    func routeToSpeaker() {
+        try? session.overrideOutputAudioPort(.speaker)
+    }
+
+    /// Current output route name, shown in errors / diagnostics.
+    var outputRouteName: String {
+        session.currentRoute.outputs.first?.portName ?? "none"
+    }
+
     func deactivate() {
         try? session.setActive(false, options: [.notifyOthersOnDeactivation])
     }

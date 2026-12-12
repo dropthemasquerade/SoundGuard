@@ -53,7 +53,34 @@ struct ChunkedAudioUploader {
         var location: LocationTag
     }
 
-    enum UploadError: Error { case badResponse, missingChunksAfterRetry, aborted }
+    /// Errors carry the HTTP status / server message so the UI can show why an upload failed (t394u).
+    enum UploadError: Error, LocalizedError {
+        case badResponse
+        case http(step: String, status: Int, message: String)
+        case network(step: String, message: String)
+        case missingChunksAfterRetry(last: String)
+        case aborted
+
+        var errorDescription: String? {
+            switch self {
+            case .badResponse: return "服务器响应无效"
+            case .http(let step, let status, let message):
+                return "上传失败 [\(step)] HTTP \(status)" + (message.isEmpty ? "" : "：\(message)")
+            case .network(let step, let message): return "上传失败 [\(step)] 网络错误：\(message)"
+            case .missingChunksAfterRetry(let last): return "分片上传多次重试仍失败：\(last)"
+            case .aborted: return "上传已中止"
+            }
+        }
+    }
+
+    /// Short server-provided reason from an error body ({"error": "..."} or raw text).
+    static func serverMessage(_ data: Data) -> String {
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let text = json["error"] as? String { return text }
+            if let text = json["message"] as? String { return text }
+        }
+        return String(String(decoding: data.prefix(160), as: UTF8.self).filter { !$0.isNewline })
+    }
 
     /// Uploads `data` as chunks, resuming an existing upload id when provided.
     func upload(data: Data, chunkSize: Int, meta: Meta, existingUploadID: String? = nil) async throws -> [String: Any] {
@@ -71,18 +98,21 @@ struct ChunkedAudioUploader {
         }
 
         var attempt = 0
+        var lastFailure = ""
         while true {
             let missing = ChunkPlanner.missing(received: received, total: count)
             if missing.isEmpty { break }
             for index in missing {
                 let bounds = ChunkPlanner.range(index: index, chunkSize: size, totalSize: total)
                 let slice = data.subdata(in: bounds)
-                let ok = await putChunk(uploadID: uploadID, index: index, chunk: slice)
-                if ok { received.append(index) }
+                switch await putChunk(uploadID: uploadID, index: index, chunk: slice) {
+                case .success: received.append(index)
+                case .failure(let error): lastFailure = error.localizedDescription
+                }
             }
             if ChunkPlanner.missing(received: received, total: count).isEmpty { break }
             attempt += 1
-            if attempt > 6 { throw UploadError.missingChunksAfterRetry }
+            if attempt > 6 { throw UploadError.missingChunksAfterRetry(last: lastFailure) }
             try? await Task.sleep(nanoseconds: UInt64(ChunkPlanner.backoff(attempt: attempt) * 1_000_000_000))
             received = (try? await fetchReceived(uploadID: uploadID)) ?? received
         }
@@ -112,11 +142,22 @@ struct ChunkedAudioUploader {
             config: config, method: "POST", path: "soundguard/uploads/init",
             body: SoundGuardAPI.jsonBody(body)
         ) else { throw SoundGuardAPI.APIError.badURL }
-        let result = await SoundGuardAPI.send(request, session: session)
-        guard case .success(let response) = result, response.ok else { throw UploadError.badResponse }
+        let response = try await send(request, step: "init")
         let json = SoundGuardAPI.unwrap(response.data)
         guard let id = json["upload_id"] as? String, !id.isEmpty else { throw UploadError.badResponse }
         return id
+    }
+
+    private func send(_ request: URLRequest, step: String) async throws -> SoundGuardAPI.Response {
+        switch await SoundGuardAPI.send(request, session: session) {
+        case .failure(let error):
+            throw UploadError.network(step: step, message: error.localizedDescription)
+        case .success(let response):
+            guard response.ok else {
+                throw UploadError.http(step: step, status: response.status, message: Self.serverMessage(response.data))
+            }
+            return response
+        }
     }
 
     private func fetchReceived(uploadID: String) async throws -> [Int] {
@@ -132,15 +173,20 @@ struct ChunkedAudioUploader {
         return []
     }
 
-    private func putChunk(uploadID: String, index: Int, chunk: Data) async -> Bool {
+    private func putChunk(uploadID: String, index: Int, chunk: Data) async -> Result<Void, UploadError> {
         guard let request = SoundGuardAPI.request(
             config: config, method: "PUT", path: "soundguard/uploads/\(uploadID)/chunks/\(index)",
             query: [URLQueryItem(name: "device_id", value: config.deviceID)],
             body: chunk, contentType: "application/octet-stream"
-        ) else { return false }
-        let result = await SoundGuardAPI.send(request, session: session)
-        if case .success(let response) = result { return response.ok }
-        return false
+        ) else { return .failure(.badResponse) }
+        do {
+            _ = try await send(request, step: "chunk \(index)")
+            return .success(())
+        } catch let error as UploadError {
+            return .failure(error)
+        } catch {
+            return .failure(.network(step: "chunk \(index)", message: error.localizedDescription))
+        }
     }
 
     private func complete(uploadID: String) async throws -> [String: Any] {
@@ -149,8 +195,7 @@ struct ChunkedAudioUploader {
             query: [URLQueryItem(name: "device_id", value: config.deviceID)],
             body: Data("{}".utf8)
         ) else { throw SoundGuardAPI.APIError.badURL }
-        let result = await SoundGuardAPI.send(request, session: session)
-        guard case .success(let response) = result, response.ok else { throw UploadError.badResponse }
+        let response = try await send(request, step: "complete")
         return SoundGuardAPI.unwrap(response.data)
     }
 }

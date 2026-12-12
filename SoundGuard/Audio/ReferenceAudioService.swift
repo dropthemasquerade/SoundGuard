@@ -198,11 +198,17 @@ final class ReferenceAudioService {
         player.delegate = previewDelegate
         previewDelegate.player = player
         previewDelegate.onFinish = onFinish
+        player.volume = 1.0
+        guard player.duration > 0 else {
+            previewDelegate.onFinish = nil
+            previewDelegate.player = nil
+            throw NSError(domain: "SoundGuard", code: 37, userInfo: [NSLocalizedDescriptionKey: "Recording is empty (0 s)"])
+        }
         player.prepareToPlay()
         guard player.play() else {
             previewDelegate.onFinish = nil
             previewDelegate.player = nil
-            throw NSError(domain: "SoundGuard", code: 36, userInfo: [NSLocalizedDescriptionKey: "Could not play this recording"])
+            throw NSError(domain: "SoundGuard", code: 36, userInfo: [NSLocalizedDescriptionKey: "Could not play this recording (audio session busy or output unavailable)"])
         }
         previewPlayer = player
     }

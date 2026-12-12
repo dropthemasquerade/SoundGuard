@@ -185,6 +185,12 @@ struct SettingsView: View {
                                 .font(SGTheme.micro)
                                 .foregroundStyle(SGTheme.dim)
                         }
+                        if let err = model.sync.lastError, !err.isEmpty {
+                            Text("最近上传错误：" + err)
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.magenta)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         if let err = model.sync.connectivity.lastError {
                             Text(err)
                                 .font(SGTheme.micro)

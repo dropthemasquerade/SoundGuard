@@ -28,13 +28,24 @@ final class SyncCenter {
     var armedProvider: (() -> Bool)?
     var phaseProvider: (() -> String)?
 
+    /// Called on the main actor when a queued clip finished uploading (client_record_id).
+    var onUploaded: ((String) -> Void)?
+    /// Called when an upload attempt failed (message is user-facing, includes HTTP status).
+    var onUploadFailed: ((String, String) -> Void)?
+
     private var heartbeat: Timer?
+    private var draining = false
+    private var drainAgain = false
+    private var retryTask: Task<Void, Never>?
     private var started = false
     private var seenTargetKey = "sg.importedTargets"
 
-    init(settings: SettingsStore) {
+    private let session: URLSession
+
+    init(settings: SettingsStore, queue: PendingUploadQueue = PendingUploadQueue(), session: URLSession = .shared) {
         self.settings = settings
-        self.queue = PendingUploadQueue()
+        self.queue = queue
+        self.session = session
         self.location = LocationTagProvider(
             label: settings.sampleLocationLabel,
             useDeviceLocation: settings.useDeviceLocation,
@@ -93,6 +104,8 @@ final class SyncCenter {
         let config = currentConfig()
         guard config.hasCredentials else { return }
         await registerAndPoll(config: config)
+        // Periodic drain so a transient failure never leaves clips stranded until the next reconnect.
+        await processQueue(config: config)
     }
 
     /// Full sync pass: connectivity probe, device register + poll, then drain the queue.
@@ -147,17 +160,21 @@ final class SyncCenter {
 
     // MARK: - Audio upload queue
 
-    /// Stages an audio sample durably and attempts upload. Survives restart / weak net.
+    enum EnqueueResult: Sendable { case uploaded, queued }
+
+    /// Stages an audio sample durably and attempts upload immediately. Survives restart / weak net.
+    /// `wav` is the already-encoded clip (preferred, byte-identical to the saved file).
     @discardableResult
     func enqueueAudio(samples: [Float],
+                      wav: Data? = nil,
                       capturedAt: Date = Date(),
                       transcript: String = "",
                       targets: String? = nil,
                       locale: String = "zh-CN",
-                      clientRecordID: String? = nil) async -> Bool {
+                      clientRecordID: String? = nil) async -> EnqueueResult {
         let clientRecordID = (clientRecordID?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
-        let wav = WaveFile.encode(samples: samples)
-        let fileName = await queue.stageAudio(wav, clientRecordID: clientRecordID)
+        let payload = wav ?? WaveFile.encode(samples: samples)
+        let fileName = await queue.stageAudio(payload, clientRecordID: clientRecordID)
         let device = DeviceProfile.capture(deviceID: settings.cloudDeviceID)
         let tag = location.snapshot()
         let item = PendingUpload(
@@ -178,28 +195,50 @@ final class SyncCenter {
         await queue.enqueue(item)
         await refreshPendingCount()
         await processQueue(config: currentConfig())
-        // True when the durable queue no longer holds this id (server confirmed or dropped).
         let remaining = await queue.all().contains { $0.clientRecordID == clientRecordID }
         await refreshPendingCount()
-        return !remaining
+        return remaining ? .queued : .uploaded
     }
 
     /// Drains the durable queue, uploading each item with resumable chunks.
+    /// Re-entrant safe: a call during a drain just asks the running drain to loop once more.
     func processQueue(config: BackendConfig) async {
-        guard config.hasCredentials, connectivity.pathAvailable else {
+        guard config.hasCredentials else {
+            lastError = "缺少凭证，无法上传"
             await refreshPendingCount()
             return
         }
+        // Only skip when the OS has positively reported no network; unknown means try.
+        if connectivity.pathKnown && !connectivity.pathAvailable {
+            lastError = "无网络连接，已排队等待恢复"
+            await refreshPendingCount()
+            return
+        }
+        if draining {
+            drainAgain = true
+            return
+        }
+        draining = true
+        defer { draining = false }
+        repeat {
+            drainAgain = false
+            await drainOnce(config: config)
+        } while drainAgain
+        await refreshPendingCount()
+    }
+
+    private func drainOnce(config: BackendConfig) async {
         let items = await queue.all()
         let device = DeviceProfile.capture(deviceID: config.deviceID)
         let chunkSize = connectivity.preferredChunkSize
+        var failed = false
         for item in items where item.kind == .audio {
             guard let data = await queue.audioData(for: item) else {
                 await queue.remove(item.clientRecordID)
                 continue
             }
             await queue.markAttempt(item.clientRecordID)
-            let uploader = ChunkedAudioUploader(config: config)
+            let uploader = ChunkedAudioUploader(config: config, session: session)
             let meta = ChunkedAudioUploader.Meta(
                 clientRecordID: item.clientRecordID,
                 capturedAt: item.capturedAt,
@@ -214,12 +253,28 @@ final class SyncCenter {
             do {
                 _ = try await uploader.upload(data: data, chunkSize: chunkSize, meta: meta)
                 await queue.remove(item.clientRecordID)
+                lastError = nil
+                lastSyncAt = Date()
+                onUploaded?(item.clientRecordID)
             } catch {
-                lastError = error.localizedDescription
-                // Leave it queued for the next reconnect / sync pass.
+                failed = true
+                let message = error.localizedDescription
+                lastError = message
+                onUploadFailed?(item.clientRecordID, message)
+                // Leave it queued; the retry timer / heartbeat / reconnect will try again.
             }
         }
-        await refreshPendingCount()
+        if failed { scheduleRetry() }
+    }
+
+    private func scheduleRetry() {
+        guard retryTask == nil else { return }
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            guard let self else { return }
+            self.retryTask = nil
+            await self.processQueue(config: self.currentConfig())
+        }
     }
 
     private func refreshPendingCount() async {

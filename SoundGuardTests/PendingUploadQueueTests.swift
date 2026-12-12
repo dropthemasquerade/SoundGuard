@@ -23,14 +23,16 @@ final class PendingUploadQueueTests: XCTestCase {
         XCTAssertEqual(all[0].clientRecordID, id)
         XCTAssertEqual(all[0].location.name, "客厅")
         XCTAssertEqual(all[0].location.source, "manual")
-        XCTAssertEqual(await queue.count(), 1)
+        let countAfterEnqueue = await queue.count()
+        XCTAssertEqual(countAfterEnqueue, 1)
 
         await queue.markAttempt(id)
         let after = await queue.all()
         XCTAssertEqual(after[0].attempts, 1)
 
         await queue.remove(id)
-        XCTAssertEqual(await queue.count(), 0)
+        let countAfterRemove = await queue.count()
+        XCTAssertEqual(countAfterRemove, 0)
     }
 
     func testStageAudioSurvives() async throws {

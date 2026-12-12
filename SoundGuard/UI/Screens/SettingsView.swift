@@ -93,7 +93,7 @@ struct SettingsView: View {
                             .onChange(of: settings.speechLogEnabled) { _, _ in
                                 model.applySpeechLog()
                             }
-                        Text("On by default. Armed listening keeps recording. Every 15 seconds the slice is saved under LOG → SPEECH and uploaded. You do not stop listening to save it. One speaker and a conversation share that slice. Up to \(DialogueSegmenter.maxSpeakers) speakers are kept apart by pitch. A slice with no speech is skipped. Mandarin is recognized first. Another on-device language is used only when the Mandarin model is missing. Alarms still require a target match. Recognition stays on this iPhone. Uncheck VOICE and turn this off to stop.")
+                        Text("On by default. Armed listening keeps recording. Every 5 seconds an audible slice is saved under LOG → SPEECH and uploaded. Voice and other heard sounds both count. You do not stop listening to save it. Up to \(DialogueSegmenter.maxSpeakers) speakers are kept apart by pitch. Silent slices are skipped. Mandarin is recognized first. Another on-device language is used only when the Mandarin model is missing. Alarms still require a target match. Recognition stays on this iPhone. Uncheck VOICE and turn this off to stop.")
                             .font(SGTheme.micro)
                             .foregroundStyle(SGTheme.dim)
                             .fixedSize(horizontal: false, vertical: true)
@@ -110,7 +110,27 @@ struct SettingsView: View {
                                 .onChange(of: settings.speechBackendURL) { _, _ in
                                     model.applySpeechLog()
                                 }
-                            SecureField("API TOKEN (Keychain)", text: $settings.speechBackendToken)
+                            Text("DEVICE ID  \(settings.cloudDeviceID)")
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.dim)
+                                .lineLimit(1)
+                                .textSelection(.enabled)
+                            Text("TOKEN  \(DeviceCredentialStore.maskedToken())")
+                                .font(SGTheme.micro)
+                                .foregroundStyle(SGTheme.dim)
+                                .lineLimit(1)
+                            if settings.usesAutoDeviceToken {
+                                Text("已自动生成设备唯一 Token，免登录直连。安装即可提交，无需填写 Secrets.xcconfig。")
+                                    .font(SGTheme.micro)
+                                    .foregroundStyle(SGTheme.cyan)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                Text("当前使用手动/打包 Token（优先于设备自动 Token）。")
+                                    .font(SGTheme.micro)
+                                    .foregroundStyle(SGTheme.dim)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            SecureField("OVERRIDE API TOKEN (optional)", text: $settings.speechBackendToken)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .font(SGTheme.micro)
@@ -118,7 +138,7 @@ struct SettingsView: View {
                                 .onChange(of: settings.speechBackendToken) { _, _ in
                                     model.applySpeechLog()
                                 }
-                            SecureField("SIGNING SECRET (Keychain)", text: $settings.signingSecret)
+                            SecureField("SIGNING SECRET (optional HMAC)", text: $settings.signingSecret)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .font(SGTheme.micro)
@@ -134,22 +154,7 @@ struct SettingsView: View {
                                 .onChange(of: settings.speechAlertTargets) { _, _ in
                                     model.applySpeechLog()
                                 }
-                            if !settings.hasBundledOrStoredCredentials {
-                                Text("未检测到打包 Token：请复制 Config/Secrets.xcconfig.example → Config/Secrets.xcconfig，填写 SG_API_TOKEN / SG_SIGNING_SECRET 后重新编译。内部包装好即可免登录同步。")
-                                    .font(SGTheme.micro)
-                                    .foregroundStyle(SGTheme.magenta)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            } else if settings.speechBackendToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                Text("当前使用编译打包的固定 Token（Keychain 为空时自动回落），无需每次登录。")
-                                    .font(SGTheme.micro)
-                                    .foregroundStyle(SGTheme.dim)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Text("DEVICE  \(settings.cloudDeviceID)")
-                                .font(SGTheme.micro)
-                                .foregroundStyle(SGTheme.dim)
-                                .lineLimit(1)
-                            Text("Pending speech logs upload as text. A hit returns in the upload response and can also arrive via alert polling. Without an APNs certificate on the server, the phone raises a local high-priority alarm from that response or poll. APNs push is optional when keys are configured server-side.")
+                            Text("Pending speech logs upload as text or audio. A hit returns in the upload response and can also arrive via alert polling. Signing secret is optional when the server accepts per-device tokens.")
                                 .font(SGTheme.micro)
                                 .foregroundStyle(SGTheme.dim)
                                 .fixedSize(horizontal: false, vertical: true)

@@ -1,12 +1,15 @@
 import Foundation
 
-/// Decides which frames enter the speech log. This is wider than the alarm veto and does not feed alarms.
+/// Frames that count toward a SAVE CONVERSATIONS segment.
+/// Wider than the alarm veto: any audible energy counts so beeps / target sounds are kept,
+/// not only formant-like speech (t388u root cause: SpeechCollect used to drop non-voice sound).
 enum SpeechCollect {
     static func heard(_ frame: AudioFrameFeatures) -> Bool {
         if frame.speech { return true }
-        guard frame.energy >= 0.003 else { return false }
-        guard frame.pitchConfidence >= 0.4, frame.pitchHz >= 70, frame.pitchHz <= 500 else { return false }
-        guard frame.spectralFlatness < 0.42, frame.formantContrast >= 0.42 else { return false }
+        // Audible activity — covers electronic / mechanical target hits Frank already hears on the meter.
+        if frame.energy >= 0.0008 { return true }
+        guard frame.energy >= 0.002 else { return false }
+        guard frame.pitchConfidence >= 0.35, frame.pitchHz >= 60, frame.pitchHz <= 600 else { return false }
         return true
     }
 }
@@ -18,12 +21,11 @@ struct ConversationClip: Sendable {
     var endedAt: Date
 }
 
-/// While listening stays armed, cuts a slice every 15 seconds. A pause does not save, and ARM STOP is not required.
+/// While listening stays armed, cuts a slice on a short cadence whenever there was audible activity.
 struct ConversationRecorder {
     private(set) var enabled = false
     private var samples: [Float] = []
     private var frames: [DialogueFrame] = []
-    /// Absolute sample index of `samples[0]`. Host timestamps are not used to slice audio.
     private var sampleOrigin = 0
     private var sampleCursor = 0
     private var segmentStart = 0
@@ -31,15 +33,22 @@ struct ConversationRecorder {
     private var anchored = false
 
     static let sampleRate = 16_000.0
-    /// One local row and one upload. One speaker and a dialogue share the same slice.
-    static let segment = 15.0
-    static let minSpeech = 0.4
+    /// Faster than 15s so Frank sees a local row shortly after speaking / a target hit.
+    static let segment = 5.0
+    static let minActivity = 0.25
     private static let retain = 48.0
 
     mutating func setEnabled(_ on: Bool) {
-        guard enabled != on else { return }
+        if enabled == on { return }
         enabled = on
         reset()
+    }
+
+    /// Force-enable without the early-return, used after buffer wipes so recording stays on.
+    mutating func ensureEnabled() {
+        if enabled { return }
+        enabled = true
+        // Do not reset — caller already decided the buffer state.
     }
 
     mutating func reset() {
@@ -49,6 +58,13 @@ struct ConversationRecorder {
         sampleCursor = 0
         segmentStart = 0
         anchored = false
+    }
+
+    /// Finish the open slice (if any) then clear. Used before intentional buffer drops.
+    mutating func finishAndReset(now: Date) -> ConversationClip? {
+        let clip = finish(now: now)
+        reset()
+        return clip
     }
 
     mutating func append(chunk: [Float], frames incoming: [AudioFrameFeatures], streamTime: TimeInterval, now: Date) -> [ConversationClip] {
@@ -87,7 +103,6 @@ struct ConversationRecorder {
         return clips
     }
 
-    /// Saves the unfinished slice when listening does stop. Normal recording does not need this.
     mutating func finish(now: Date) -> ConversationClip? {
         guard enabled, anchored, sampleCursor > segmentStart else { return nil }
         let clip = slice(from: segmentStart, to: sampleCursor, startedAt: segmentOpenedAt, endedAt: now)
@@ -109,8 +124,8 @@ struct ConversationRecorder {
             return copy
         }
         let hop = Double(AudioDSP.hopLength) / Self.sampleRate
-        let speechSeconds = Double(kept.filter(\.speech).count) * hop
-        guard speechSeconds >= Self.minSpeech, audio.count >= Int(Self.sampleRate * 0.3) else { return nil }
+        let activitySeconds = Double(kept.filter(\.speech).count) * hop
+        guard activitySeconds >= Self.minActivity, audio.count >= Int(Self.sampleRate * 0.3) else { return nil }
         return ConversationClip(samples: audio, frames: kept, startedAt: startedAt, endedAt: endedAt)
     }
 

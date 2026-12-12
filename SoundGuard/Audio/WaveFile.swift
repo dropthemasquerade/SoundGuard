@@ -39,6 +39,45 @@ enum WaveFile {
         return data
     }
 
+    struct Header: Equatable {
+        var channels: Int
+        var sampleRate: Int
+        var bitsPerSample: Int
+        var dataSize: Int
+        var sampleCount: Int { bitsPerSample > 0 ? dataSize / (bitsPerSample / 8) / max(1, channels) : 0 }
+    }
+
+    /// Parses a canonical 44-byte PCM header. Returns nil when RIFF/WAVE/fmt /data or the sizes are inconsistent.
+    static func parseHeader(_ data: Data) -> Header? {
+        guard data.count >= 44 else { return nil }
+        func tag(_ at: Int) -> String { String(decoding: data.subdata(in: at..<at + 4), as: UTF8.self) }
+        func u32(_ at: Int) -> Int {
+            Int(data[at]) | Int(data[at + 1]) << 8 | Int(data[at + 2]) << 16 | Int(data[at + 3]) << 24
+        }
+        func u16(_ at: Int) -> Int { Int(data[at]) | Int(data[at + 1]) << 8 }
+        guard tag(0) == "RIFF", tag(8) == "WAVE", tag(12) == "fmt ", tag(36) == "data" else { return nil }
+        guard u16(20) == 1 else { return nil }
+        let dataSize = u32(40)
+        guard dataSize > 0, 44 + dataSize <= data.count, u32(4) == 36 + dataSize else { return nil }
+        return Header(channels: u16(22), sampleRate: u32(24), bitsPerSample: u16(34), dataSize: dataSize)
+    }
+
+    /// Decodes 16-bit mono PCM written by `encode`.
+    static func decodeSamples(_ data: Data) -> [Float]? {
+        guard let header = parseHeader(data), header.bitsPerSample == 16, header.channels == 1 else { return nil }
+        let count = header.dataSize / 2
+        var out = [Float](repeating: 0, count: count)
+        data.withUnsafeBytes { raw in
+            for index in 0..<count {
+                let lo = Int16(raw[44 + index * 2])
+                let hi = Int16(raw[44 + index * 2 + 1])
+                let value = Int16(bitPattern: UInt16(bitPattern: lo) | UInt16(bitPattern: hi) << 8)
+                out[index] = Float(value) / 32_768
+            }
+        }
+        return out
+    }
+
     static func write(samples: [Float], to url: URL, sampleRate: Int = 16_000) throws {
         let data = encode(samples: samples, sampleRate: sampleRate)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

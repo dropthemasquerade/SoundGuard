@@ -119,7 +119,13 @@ struct EventsView: View {
                 Spacer()
                 Text(entry.uploadState == "pending" ? "NOT UPLOADED" : entry.uploadState.uppercased())
                     .font(SGTheme.micro)
-                    .foregroundStyle(SGTheme.cyan)
+                    .foregroundStyle(entry.uploadState == "failed" ? SGTheme.magenta : SGTheme.cyan)
+            }
+            if entry.uploadState != "uploaded", let err = model.sync.lastError, !err.isEmpty {
+                Text(err)
+                    .font(SGTheme.micro)
+                    .foregroundStyle(SGTheme.magenta)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             row("HEARD", Self.stamp.string(from: entry.startedAt))
             Text(entry.text)

@@ -7,6 +7,8 @@ import Network
 @Observable
 final class ConnectivityMonitor {
     private(set) var pathAvailable = false
+    /// False until NWPathMonitor delivered its first update; uploads are attempted while unknown.
+    private(set) var pathKnown = false
     private(set) var isConstrained = false
     private(set) var isExpensive = false
     private(set) var status: ConnectivityStatus = .unknown
@@ -52,6 +54,7 @@ final class ConnectivityMonitor {
 
     private func applyPath(available: Bool, constrained: Bool, expensive: Bool) {
         let wasAvailable = pathAvailable
+        pathKnown = true
         pathAvailable = available
         isConstrained = constrained
         isExpensive = expensive

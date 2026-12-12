@@ -7,6 +7,12 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>SoundGuard uses the camera to watch for objects you marked and to alarm when one of them appears. Video stays on this iPhone.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>SoundGuard uses the microphone to record a reference sound and to listen for that sound. Speech Log, when on, transcribes conversation on this iPhone. If you turn on cloud review, a short near-miss clip is compressed and sent to your review server.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>SoundGuard transcribes conversations in Mandarin on this iPhone when Speech Log is on. The recording is not sent to Apple.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>仅在你点「使用当前定位」时获取一次位置，用于标记声音/文字样本的来源地点，便于后台搜索。SoundGuard 不会在后台持续追踪你的位置。</string>
 	<key>SGBackendURL</key>

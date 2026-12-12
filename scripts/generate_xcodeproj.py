@@ -28,16 +28,12 @@ def collect(dir_path: Path, suffix: str) -> list[Path]:
 app_sources = collect(APP_DIR, ".swift")
 test_sources = collect(TEST_DIR, ".swift")
 
-secrets_real = ROOT / "Config" / "Secrets.xcconfig"
-secrets_example = ROOT / "Config" / "Secrets.xcconfig.example"
-xcconfig_path = secrets_real if secrets_real.exists() else (secrets_example if secrets_example.exists() else None)
-xcconfig_id = xid("xcconfig") if xcconfig_path else ""
-xcconfig_rel = xcconfig_path.relative_to(ROOT).as_posix() if xcconfig_path else ""
-xcconfig_name = xcconfig_path.name if xcconfig_path else ""
-base_cfg_block = (
-    (("\t\t\tbaseConfigurationReference = %s /* %s */;\n") % (xcconfig_id, xcconfig_name))
-    if xcconfig_path else ""
-)
+xcconfig_path = ROOT / "Config" / "Base.xcconfig"
+assert xcconfig_path.exists(), "Config/Base.xcconfig is required"
+xcconfig_id = xid("xcconfig")
+xcconfig_rel = xcconfig_path.relative_to(ROOT).as_posix()
+xcconfig_name = xcconfig_path.name
+base_cfg_block = ("\t\t\tbaseConfigurationReference = %s /* %s */;\n" % (xcconfig_id, xcconfig_name))
 
 resources = [
     APP_DIR / "Assets.xcassets",

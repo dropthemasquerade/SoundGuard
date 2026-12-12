@@ -93,7 +93,7 @@ final class SpeechBackendService: @unchecked Sendable {
             "ended_at": ISO8601.string(entry.endedAt),
             "locale": entry.locale,
             "speaker_count": entry.speakerCount,
-            "transcript": entry.text,
+            "transcript": entry.plainTranscript,
             "targets": snap.targets,
             "device_name": snap.device.name,
             "device_model": snap.device.model,

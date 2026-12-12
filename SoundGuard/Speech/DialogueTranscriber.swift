@@ -27,7 +27,7 @@ enum DialogueTranscriber {
         let heard = DialogueSegmenter.speakerCount(frames: clip.frames)
         let duration = Double(clip.samples.count) / ConversationRecorder.sampleRate
         let stored = turns.isEmpty
-            ? [DialogueTurn(speaker: 1, text: "NO TRANSCRIPT", start: 0, end: duration)]
+            ? [DialogueTurn(speaker: 1, text: SpeechLogEntry.audioOnlyPlaceholder, start: 0, end: duration)]
             : turns
         let speakers = max(heard, stored.map(\.speaker).max() ?? 1)
         return SpeechLogEntry(

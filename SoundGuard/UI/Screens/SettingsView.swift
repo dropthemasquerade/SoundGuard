@@ -93,7 +93,7 @@ struct SettingsView: View {
                             .onChange(of: settings.speechLogEnabled) { _, _ in
                                 model.applySpeechLog()
                             }
-                        Text("Collects every voice while listening is armed, including speech that does not match the saved target. With this on, arming does not require a target. Mandarin is recognized first. Another on-device language is used only when the Mandarin model is missing. One pause closes a conversation, and stopping listening stores the open one. Up to \(DialogueSegmenter.maxSpeakers) speakers are kept apart by pitch. Text is stored under LOG → SPEECH. Turn on BACKEND ANALYZE below to upload pending text to client-api for AI review. Alarms still require a target match. Recognition stays on this iPhone.")
+                        Text("Also engaged when VOICE is checked under LISTEN FOR (t385u). Keeps every voiced segment even if ASR fails or the target does not match, saves the clip, and syncs audio (empty transcript allowed). With this on, arming does not require a target. Mandarin is recognized first. Another on-device language is used only when the Mandarin model is missing. One pause closes a conversation, and stopping listening stores the open one. Up to \(DialogueSegmenter.maxSpeakers) speakers are kept apart by pitch. Text is stored under LOG → SPEECH. Turn on BACKEND ANALYZE below to upload pending text to client-api for AI review. Alarms still require a target match. Recognition stays on this iPhone.")
                             .font(SGTheme.micro)
                             .foregroundStyle(SGTheme.dim)
                             .fixedSize(horizontal: false, vertical: true)
@@ -134,6 +134,17 @@ struct SettingsView: View {
                                 .onChange(of: settings.speechAlertTargets) { _, _ in
                                     model.applySpeechLog()
                                 }
+                            if !settings.hasBundledOrStoredCredentials {
+                                Text("未检测到打包 Token：请复制 Config/Secrets.xcconfig.example → Config/Secrets.xcconfig，填写 SG_API_TOKEN / SG_SIGNING_SECRET 后重新编译。内部包装好即可免登录同步。")
+                                    .font(SGTheme.micro)
+                                    .foregroundStyle(SGTheme.magenta)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else if settings.speechBackendToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Text("当前使用编译打包的固定 Token（Keychain 为空时自动回落），无需每次登录。")
+                                    .font(SGTheme.micro)
+                                    .foregroundStyle(SGTheme.dim)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                             Text("DEVICE  \(settings.cloudDeviceID)")
                                 .font(SGTheme.micro)
                                 .foregroundStyle(SGTheme.dim)

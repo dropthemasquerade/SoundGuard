@@ -141,10 +141,15 @@ final class MonitoringCoordinator {
         syncPublishedState()
     }
 
+    /// Voice LISTEN FOR or SPEECH LOG both keep conversation clips (t385u).
+    var recordsVoiceSpeech: Bool {
+        settings.speechLogEnabled || settings.listenKinds.contains(.voice)
+    }
+
     func applySpeechLog() {
-        matching.setSpeechLog(enabled: settings.speechLogEnabled)
-        // Do not prompt for speech recognition until the user turns the feature on.
-        if settings.speechLogEnabled {
+        matching.setSpeechLog(enabled: recordsVoiceSpeech)
+        // Do not prompt for speech recognition until voice capture is actually enabled.
+        if recordsVoiceSpeech {
             DialogueTranscriber.requestAccess()
         }
         applySpeechBackend()
@@ -152,15 +157,17 @@ final class MonitoringCoordinator {
 
     /// Supplies the current sample-origin location tag (set by AppModel from SyncCenter).
     var locationProvider: (() -> LocationTag)?
+    /// Uploads speech audio clips through SyncCenter chunked queue (set by AppModel).
+    var speechAudioUploader: (([Float], SpeechLogEntry) async -> Bool)?
 
     func applySpeechBackend() {
         speechBackend.configure(
             enabled: settings.speechBackendEnabled,
             baseURL: settings.speechBackendURL,
-            token: settings.speechBackendToken,
+            token: settings.effectiveAPIToken,
             deviceID: settings.cloudDeviceID,
             targets: settings.speechAlertTargets,
-            signingSecret: settings.signingSecret,
+            signingSecret: settings.effectiveSigningSecret,
             bundleID: SoundGuardSecrets.configuredBundleID,
             device: DeviceProfile.capture(deviceID: settings.cloudDeviceID),
             location: locationProvider?() ?? .none
@@ -187,11 +194,16 @@ final class MonitoringCoordinator {
     }
 
     private func ingestConversation(_ clip: ConversationClip) {
-        guard settings.speechLogEnabled else { return }
+        // t385u: when 人声 is selected (or SPEECH LOG is on), every voiced segment is kept
+        // regardless of target match and regardless of ASR success.
+        guard recordsVoiceSpeech else { return }
+        guard !clip.samples.isEmpty else { return }
         let generation = speechGeneration
-        let duration = max(0.3, clip.endedAt.timeIntervalSince(clip.startedAt))
+        let entryID = UUID()
+        let audioSaved = SpeechClipStore.save(samples: clip.samples, id: entryID)
+        let duration = max(0.3, Double(clip.samples.count) / ConversationRecorder.sampleRate)
         let placeholder = SpeechLogEntry(
-            id: UUID(),
+            id: entryID,
             startedAt: clip.startedAt,
             endedAt: clip.endedAt,
             locale: "zh-CN",
@@ -199,7 +211,8 @@ final class MonitoringCoordinator {
             turns: [DialogueTurn(speaker: 1, text: "…", start: 0, end: duration)],
             uploadState: "transcribing",
             remoteAlertID: nil,
-            analysisSummary: nil
+            analysisSummary: nil,
+            audioSaved: audioSaved
         )
         speechStore.append(placeholder)
         speechLogs = speechStore.load()
@@ -211,11 +224,22 @@ final class MonitoringCoordinator {
             entry.id = placeholder.id
             entry.startedAt = placeholder.startedAt
             entry.endedAt = placeholder.endedAt
+            entry.audioSaved = placeholder.audioSaved || SpeechClipStore.exists(placeholder.id)
+            // Empty ASR still stays pending for audio sync — never drop the clip.
+            if entry.isAudioOnly {
+                entry.turns = [
+                    DialogueTurn(
+                        speaker: 1,
+                        text: SpeechLogEntry.audioOnlyPlaceholder,
+                        start: 0,
+                        end: duration
+                    )
+                ]
+            }
+            entry.uploadState = "pending"
             guard !Task.isCancelled, generation == self.speechGeneration else { return }
             speechStore.update(entry)
-            guard generation == self.speechGeneration else {
-                return
-            }
+            guard generation == self.speechGeneration else { return }
             self.speechLogs = speechStore.load()
             if self.settings.speechBackendEnabled {
                 self.uploadSpeech(entry)
@@ -238,6 +262,33 @@ final class MonitoringCoordinator {
     private func uploadSpeech(_ entry: SpeechLogEntry) {
         Task { [weak self] in
             guard let self else { return }
+            // Prefer audio sync (supports empty transcript). Fall back to text-only when no clip.
+            if entry.audioSaved || SpeechClipStore.exists(entry.id),
+               let samples = SpeechClipStore.loadSamples(entry.id),
+               let uploader = self.speechAudioUploader {
+                let ok = await uploader(samples, entry)
+                if ok {
+                    self.speechStore.markUploaded(
+                        id: entry.id,
+                        remoteAlertID: entry.remoteAlertID,
+                        summary: entry.isAudioOnly ? SpeechLogEntry.audioOnlyPlaceholder : entry.plainTranscript
+                    )
+                    // Poll alerts shortly after — CompleteUpload analyzes when transcript is present.
+                    if !entry.plainTranscript.isEmpty {
+                        await self.pollRemoteAlerts()
+                    }
+                } else {
+                    self.speechStore.markFailed(id: entry.id)
+                }
+                self.speechLogs = self.speechStore.load()
+                return
+            }
+            // Text-only fallback (no audio clip on disk).
+            guard !entry.plainTranscript.isEmpty else {
+                self.speechStore.markFailed(id: entry.id)
+                self.speechLogs = self.speechStore.load()
+                return
+            }
             let result = await self.speechBackend.uploadText(entry)
             switch result {
             case .success(let response):
@@ -293,6 +344,8 @@ final class MonitoringCoordinator {
 
     func applyListenKinds() {
         matching.setListenKinds(settings.listenKinds)
+        // Selecting 人声 turns on conversation capture even without SPEECH LOG toggle.
+        applySpeechLog()
         if settings.cloudReviewEnabled {
             cloud.refresh()
         }
@@ -386,7 +439,7 @@ final class MonitoringCoordinator {
     }
 
     func startListening() {
-        guard hasActiveTarget || settings.speechLogEnabled else {
+        guard hasActiveTarget || recordsVoiceSpeech else {
             lastError = "Save a reference sound before arming."
             return
         }

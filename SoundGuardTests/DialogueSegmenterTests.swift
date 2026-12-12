@@ -59,37 +59,46 @@ final class DialogueSegmenterTests: XCTestCase {
         XCTAssertEqual(turns.map(\.speaker), [1, 2, 3, 4, 4])
     }
 
-    func testShortSpeechDoesNotCloseAndAPauseDoes() {
+    func testAPauseDoesNotSaveAndFifteenSecondsDoes() {
         var recorder = ConversationRecorder()
         recorder.setEnabled(true)
-        let early = chunk(start: 0, hops: 20, speech: true, pitch: 120)
-        XCTAssertNil(recorder.append(chunk: early.samples, frames: early.frames, streamTime: 0, now: Date(timeIntervalSince1970: 10)))
-        let quiet = chunk(start: 0.2, hops: 130, speech: false, pitch: 0)
-        XCTAssertNil(recorder.append(chunk: quiet.samples, frames: quiet.frames, streamTime: 0.2, now: Date(timeIntervalSince1970: 11)))
-
-        var again = ConversationRecorder()
-        again.setEnabled(true)
         let speech = chunk(start: 0, hops: 80, speech: true, pitch: 120)
-        XCTAssertNil(again.append(chunk: speech.samples, frames: speech.frames, streamTime: 0, now: Date(timeIntervalSince1970: 20)))
+        XCTAssertTrue(recorder.append(chunk: speech.samples, frames: speech.frames, streamTime: 0, now: Date(timeIntervalSince1970: 20)).isEmpty)
         let pause = chunk(start: 0.8, hops: 130, speech: false, pitch: 0)
-        let clip = again.append(chunk: pause.samples, frames: pause.frames, streamTime: 0.8, now: Date(timeIntervalSince1970: 22))
-        XCTAssertEqual(clip?.samples.count, (80 + 130) * 160)
-        XCTAssertEqual(clip?.frames.filter(\.speech).count, 80)
-        XCTAssertEqual(clip?.frames.first?.time ?? -1, 0, accuracy: 0.02)
+        XCTAssertTrue(recorder.append(chunk: pause.samples, frames: pause.frames, streamTime: 0.8, now: Date(timeIntervalSince1970: 22)).isEmpty)
+        let rest = chunk(start: 2.1, hops: 1_500 - 80 - 130, speech: false, pitch: 0)
+        let clips = recorder.append(chunk: rest.samples, frames: rest.frames, streamTime: 2.1, now: Date(timeIntervalSince1970: 35))
+        XCTAssertEqual(clips.count, 1)
+        XCTAssertEqual(clips[0].samples.count, 1_500 * 160)
+        XCTAssertEqual(clips[0].frames.filter(\.speech).count, 80)
+        XCTAssertEqual(clips[0].frames.first?.time ?? -1, 0, accuracy: 0.02)
     }
 
-    func testOneVoicedFrameDoesNotHoldTheClipOpen() {
+    func testHostTimeJumpStillStoresTheClip() {
+        var recorder = ConversationRecorder()
+        recorder.setEnabled(true)
+        let spoken = chunk(start: 0, hops: 80, speech: true, pitch: 160)
+        XCTAssertTrue(recorder.append(chunk: spoken.samples, frames: spoken.frames, streamTime: 10_000, now: Date(timeIntervalSince1970: 1)).isEmpty)
+        let quiet = chunk(start: 0.8, hops: 1_500 - 80, speech: false, pitch: 0)
+        let clips = recorder.append(chunk: quiet.samples, frames: quiet.frames, streamTime: 80_000, now: Date(timeIntervalSince1970: 16))
+        XCTAssertEqual(clips.count, 1)
+        XCTAssertEqual(clips[0].samples.count, 1_500 * 160)
+        XCTAssertEqual(clips[0].frames.filter(\.speech).count, 80)
+    }
+
+    func testOneVoicedFrameDoesNotBlockTheSlice() {
         var recorder = ConversationRecorder()
         recorder.setEnabled(true)
         let spoken = chunk(start: 0, hops: 50, speech: true, pitch: 160)
-        XCTAssertNil(recorder.append(chunk: spoken.samples, frames: spoken.frames, streamTime: 0, now: Date(timeIntervalSince1970: 1)))
-        var quiet = chunk(start: 0.5, hops: 80, speech: false, pitch: 0)
+        XCTAssertTrue(recorder.append(chunk: spoken.samples, frames: spoken.frames, streamTime: 0, now: Date(timeIntervalSince1970: 1)).isEmpty)
+        var quiet = chunk(start: 0.5, hops: 1_500 - 50, speech: false, pitch: 0)
         quiet.frames[20].speech = true
         quiet.frames[20].energy = 0.02
         quiet.frames[20].pitchHz = 160
         quiet.frames[20].pitchConfidence = 0.9
-        let clip = recorder.append(chunk: quiet.samples, frames: quiet.frames, streamTime: 0.5, now: Date(timeIntervalSince1970: 2))
-        XCTAssertNotNil(clip)
+        let clips = recorder.append(chunk: quiet.samples, frames: quiet.frames, streamTime: 0.5, now: Date(timeIntervalSince1970: 16))
+        XCTAssertEqual(clips.count, 1)
+        XCTAssertEqual(clips[0].frames.filter(\.speech).count, 51)
     }
 
     func testCollectAllStoresVoicesTheAlarmVetoDidNotFlag() {
@@ -132,17 +141,17 @@ final class DialogueSegmenterTests: XCTestCase {
             frame.timestamp = Double(index) * 0.01
             frames.append(frame)
         }
-        XCTAssertNil(recorder.append(chunk: Array(repeating: 0, count: 80 * 160), frames: frames, streamTime: 0, now: Date(timeIntervalSince1970: 1)))
-        let quiet = chunk(start: 0.8, hops: 130, speech: false, pitch: 0)
-        let clip = recorder.append(chunk: quiet.samples, frames: quiet.frames, streamTime: 0.8, now: Date(timeIntervalSince1970: 3))
-        XCTAssertEqual(clip?.frames.filter(\.speech).count, 80)
+        XCTAssertTrue(recorder.append(chunk: Array(repeating: 0, count: 80 * 160), frames: frames, streamTime: 0, now: Date(timeIntervalSince1970: 1)).isEmpty)
+        let quiet = chunk(start: 0.8, hops: 1_500 - 80, speech: false, pitch: 0)
+        let clips = recorder.append(chunk: quiet.samples, frames: quiet.frames, streamTime: 0.8, now: Date(timeIntervalSince1970: 16))
+        XCTAssertEqual(clips.first?.frames.filter(\.speech).count, 80)
     }
 
     func testStoppingListeningStoresAnOpenConversation() {
         var recorder = ConversationRecorder()
         recorder.setEnabled(true)
         let spoken = chunk(start: 0, hops: 80, speech: true, pitch: 140)
-        XCTAssertNil(recorder.append(chunk: spoken.samples, frames: spoken.frames, streamTime: 0, now: Date(timeIntervalSince1970: 1)))
+        XCTAssertTrue(recorder.append(chunk: spoken.samples, frames: spoken.frames, streamTime: 0, now: Date(timeIntervalSince1970: 1)).isEmpty)
         let clip = recorder.finish(now: Date(timeIntervalSince1970: 2))
         XCTAssertEqual(clip?.frames.filter(\.speech).count, 80)
         XCTAssertNil(recorder.finish(now: Date(timeIntervalSince1970: 3)))

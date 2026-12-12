@@ -213,14 +213,24 @@ final class SettingsStore {
         } else {
             cloudDeviceID = storedDevice
         }
-        speechLogEnabled = defaults.object(forKey: Keys.speechLog) as? Bool ?? false
-        speechBackendEnabled = defaults.object(forKey: Keys.speechBackend) as? Bool ?? true
+        // Missing keys mean the factory default: save speech and send it to the backend.
+        // didSet does not run in init, so write the key here. An explicit false stays off.
+        let storedSpeechLog = defaults.object(forKey: Keys.speechLog) as? Bool
+        speechLogEnabled = storedSpeechLog ?? true
+        if storedSpeechLog == nil {
+            defaults.set(true, forKey: Keys.speechLog)
+        }
+        let storedSpeechBackend = defaults.object(forKey: Keys.speechBackend) as? Bool
+        speechBackendEnabled = storedSpeechBackend ?? true
+        if storedSpeechBackend == nil {
+            defaults.set(true, forKey: Keys.speechBackend)
+        }
         let storedURL = defaults.string(forKey: Keys.speechBackendURL) ?? ""
         // Heal truncated values like "https:" left by an unescaped //.xcconfig URL (t382u).
         if storedURL.isEmpty || !SoundGuardSecrets.isValidBackendURL(storedURL) {
             let healed = SoundGuardSecrets.bundledBackendURL
             speechBackendURL = healed
-            if !storedURL.isEmpty {
+            if SoundGuardSecrets.isValidBackendURL(healed), storedURL != healed {
                 defaults.set(healed, forKey: Keys.speechBackendURL)
             }
         } else {
@@ -243,19 +253,26 @@ final class SettingsStore {
             defaults.removeObject(forKey: Keys.speechBackendToken)
         }
         let keychainSecret = SoundGuardKeychain.get(SoundGuardKeychain.Account.signingSecret)
-        signingSecret = Self.resolveSecret(keychainSecret, bundled: SoundGuardSecrets.bundledSigningSecret)
-        if !signingSecret.isEmpty {
-            SoundGuardKeychain.set(signingSecret, for: SoundGuardKeychain.Account.signingSecret)
+        let resolvedSecret = Self.resolveSecret(keychainSecret, bundled: SoundGuardSecrets.bundledSigningSecret)
+        signingSecret = resolvedSecret
+        if !resolvedSecret.isEmpty {
+            SoundGuardKeychain.set(resolvedSecret, for: SoundGuardKeychain.Account.signingSecret)
         }
         sampleLocationLabel = defaults.string(forKey: Keys.sampleLocationLabel) ?? ""
         useDeviceLocation = defaults.object(forKey: Keys.useDeviceLocation) as? Bool ?? false
         speechAlertTargets = defaults.string(forKey: Keys.speechTargets) ?? ""
+        let factoryKinds = SoundKind.serialize(SoundKind.listenDefault)
         if let storedKinds = defaults.string(forKey: Keys.listenKinds) {
-            listenKindsRaw = storedKinds
+            // Phones that never touched LISTEN FOR still have the old four-kind string, which ignores speech.
+            if storedKinds == SoundKind.legacyListenDefaultRaw {
+                listenKindsRaw = factoryKinds
+                defaults.set(factoryKinds, forKey: Keys.listenKinds)
+            } else {
+                listenKindsRaw = storedKinds
+            }
         } else {
-            let created = SoundKind.serialize(SoundKind.listenDefault)
-            listenKindsRaw = created
-            defaults.set(created, forKey: Keys.listenKinds)
+            listenKindsRaw = factoryKinds
+            defaults.set(factoryKinds, forKey: Keys.listenKinds)
         }
     }
 

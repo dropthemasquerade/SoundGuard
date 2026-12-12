@@ -95,13 +95,12 @@ struct SpeechLogEntry: Codable, Equatable, Identifiable, Sendable {
 
     var text: String {
         if isAudioOnly { return Self.audioOnlyPlaceholder }
-        let lines = turns.map { "SPEAKER ($0.speaker)  ($0.text)" }
-        return lines.isEmpty ? Self.audioOnlyPlaceholder : lines.joined(separator: "
-")
+        let lines = turns.map { "SPEAKER \($0.speaker)  \($0.text)" }
+        return lines.isEmpty ? Self.audioOnlyPlaceholder : lines.joined(separator: "\n")
     }
 
     func logBlock(stamp: String) -> String {
-        var lines = ["--- (stamp) (id.uuidString) speakers=(speakerCount) upload=(uploadState) audio=(audioSaved)"]
+        var lines = ["--- \(stamp) \(id.uuidString) speakers=\(speakerCount) upload=\(uploadState) audio=\(audioSaved)"]
         if isAudioOnly {
             lines.append(Self.audioOnlyPlaceholder)
         } else {
@@ -109,8 +108,7 @@ struct SpeechLogEntry: Codable, Equatable, Identifiable, Sendable {
                 lines.append(String(format: "SPEAKER %d  %.1f-%.1fs  %@", turn.speaker, turn.start, turn.end, turn.text))
             }
         }
-        return lines.joined(separator: "
-")
+        return lines.joined(separator: "\n")
     }
 }
 

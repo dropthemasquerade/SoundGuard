@@ -21,16 +21,32 @@ struct MonitorView: View {
                             .font(SGTheme.micro)
                             .tracking(3)
                             .foregroundStyle(SGTheme.dim)
+                        if model.activeSound == nil {
+                            Text("NOT MATCHING A SPECIFIC TARGET")
+                                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(SGTheme.magenta)
+                        }
                         if model.coordinator.hearingVoice, phase == .monitoring, !model.settings.listenKinds.contains(.voice) {
                             Text("VOICE IGNORED")
                                 .font(SGTheme.micro)
                                 .tracking(2)
                                 .foregroundStyle(SGTheme.magenta)
                         }
-                        if (model.settings.speechLogEnabled || model.settings.listenKinds.contains(.voice)), phase == .monitoring {
-                            Text(model.coordinator.speechLogs.contains { $0.uploadState == "transcribing" } ? "TRANSCRIBING" : "ALL SPEECH")
+                        if phase == .monitoring {
+                            Text(speechListenLine)
                                 .font(SGTheme.micro)
                                 .tracking(2)
+                                .foregroundStyle(SGTheme.cyan)
+                            Text("SAVES EVERY 15s · LOCAL + UPLOAD")
+                                .font(SGTheme.micro)
+                                .tracking(1)
+                                .foregroundStyle(SGTheme.dim)
+                        }
+                        if phase == .monitoring, let kind = model.coordinator.heardKind {
+                            Text("SOUNDS LIKE · \(kind.title)")
+                                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                .tracking(1)
                                 .foregroundStyle(SGTheme.cyan)
                         }
                         if let listenLine {
@@ -116,25 +132,39 @@ struct MonitorView: View {
 
     private var targetCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionLabel(text: "ACTIVE TARGET")
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(model.activeSound?.name ?? "NO TARGET")
-                        .font(.system(size: 18, weight: .bold, design: .monospaced))
-                        .foregroundStyle(SGTheme.text)
-                    Text(model.activeSound.map { "\($0.profile.title)  ·  \(String(format: "%.1fs", $0.duration))" } ?? "Record or import a reference")
-                        .font(SGTheme.micro)
-                        .foregroundStyle(SGTheme.dim)
+            if let sound = model.activeSound {
+                SectionLabel(text: "ACTIVE TARGET")
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(sound.name)
+                            .font(.system(size: 18, weight: .bold, design: .monospaced))
+                            .foregroundStyle(SGTheme.text)
+                        Text("\(sound.profile.title)  ·  \(String(format: "%.1fs", sound.duration))")
+                            .font(SGTheme.micro)
+                            .foregroundStyle(SGTheme.dim)
+                    }
+                    Spacer()
+                    Text(String(format: "SIM %.0f%%", model.coordinator.liveConfidence * 100))
+                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                        .foregroundStyle(SGTheme.cyan)
                 }
-                Spacer()
-                Text(String(format: "SIM %.0f%%", model.coordinator.liveConfidence * 100))
-                    .font(.system(size: 13, weight: .bold, design: .monospaced))
-                    .foregroundStyle(SGTheme.cyan)
+                ConfidenceBar(value: Double(model.coordinator.liveConfidence))
+            } else {
+                SectionLabel(text: "SPECIFIC TARGET")
+                Text("NOT MATCHING A SPECIFIC TARGET")
+                    .font(.system(size: 16, weight: .bold, design: .monospaced))
+                    .foregroundStyle(SGTheme.magenta)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(model.sounds.isEmpty
+                    ? "Record or import a reference, then turn MATCH THIS TARGET on."
+                    : "Speech is still collected. Turn a target on under TARGETS to match it again.")
+                    .font(SGTheme.micro)
+                    .foregroundStyle(SGTheme.text)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            ConfidenceBar(value: Double(model.coordinator.liveConfidence))
         }
         .padding(16)
-        .neonPanel(SGTheme.blue)
+        .neonPanel(model.activeSound == nil ? SGTheme.magenta : SGTheme.blue)
     }
 
     private var actionButton: some View {
@@ -196,6 +226,15 @@ struct MonitorView: View {
         case .acknowledged: return "ALARM ACKNOWLEDGED"
         case .resetting: return "RESETTING"
         }
+    }
+
+    /// People talking is the default. Keep that on screen while armed, including while a row is still transcribing.
+    private var speechListenLine: String {
+        let transcribing = model.coordinator.speechLogs.contains { $0.uploadState == "transcribing" }
+        if model.settings.listenKinds.contains(.voice) {
+            return transcribing ? "LISTENING TO SPEECH · TRANSCRIBING" : "LISTENING TO SPEECH"
+        }
+        return transcribing ? "TRANSCRIBING" : "ALL SPEECH"
     }
 
     private var listenLine: String? {

@@ -33,6 +33,9 @@ struct SoundsView: View {
                 } else {
                     ScrollView {
                         VStack(spacing: 12) {
+                            if model.activeSound == nil {
+                                specificTargetOff
+                            }
                             ForEach(model.sounds) { sound in
                                 soundCard(sound)
                             }
@@ -169,6 +172,22 @@ struct SoundsView: View {
                 }
                 Spacer()
             }
+            Toggle(isOn: Binding(
+                get: { sound.isActive },
+                set: { enabled in model.setTargetMatching(sound, enabled: enabled) }
+            )) {
+                Text(sound.isActive ? "MATCHING THIS TARGET" : "MATCH THIS TARGET")
+                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .foregroundStyle(sound.isActive ? SGTheme.cyan : SGTheme.text)
+            }
+            .tint(sound.isActive ? SGTheme.cyan : SGTheme.magenta)
+            .accessibilityLabel(sound.isActive ? "Stop matching \(sound.name)" : "Match \(sound.name)")
+            if !sound.isActive, model.activeSound == nil {
+                Text("NOT MATCHING A SPECIFIC TARGET")
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .foregroundStyle(SGTheme.magenta)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 8) {
                 let playing = model.previewingID == sound.id
                 IconActionButton(
@@ -186,14 +205,6 @@ struct SoundsView: View {
                 IconActionButton(systemName: "slider.horizontal.3", label: "Edit", color: SGTheme.blue) {
                     model.stageExisting(sound)
                 }
-                IconActionButton(
-                    systemName: "scope",
-                    label: sound.isActive ? "Armed" : "Arm",
-                    color: SGTheme.cyan,
-                    filled: sound.isActive
-                ) {
-                    model.activate(sound)
-                }
                 Spacer(minLength: 0)
                 IconActionButton(systemName: "square.and.arrow.up", label: "Export", color: SGTheme.magenta) {
                     if let url = model.exportURL(for: sound) {
@@ -206,6 +217,21 @@ struct SoundsView: View {
             }
         }
         .padding(14)
-        .neonPanel(sound.isActive ? SGTheme.cyan : SGTheme.blue)
+        .neonPanel(sound.isActive ? SGTheme.cyan : (model.activeSound == nil ? SGTheme.magenta : SGTheme.blue))
+    }
+
+    private var specificTargetOff: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("NOT MATCHING A SPECIFIC TARGET")
+                .font(.system(size: 15, weight: .bold, design: .monospaced))
+                .foregroundStyle(SGTheme.magenta)
+            Text("Saved sounds stay in the list. Listening still records speech and will not alarm on these targets until you turn one back on.")
+                .font(SGTheme.micro)
+                .foregroundStyle(SGTheme.text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .neonPanel(SGTheme.magenta)
     }
 }

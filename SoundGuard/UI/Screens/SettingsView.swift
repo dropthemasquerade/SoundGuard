@@ -81,7 +81,7 @@ struct SettingsView: View {
                         ForEach(SoundKind.allCases) { kind in
                             Toggle(kind.title, isOn: listenKind(kind))
                         }
-                        Text("Checked kinds can alarm when they match the saved target. VOICE lets talking through and stays off until you check it. The other labels are an on-device estimate, so a sound can be labeled wrong. Unchecked kinds do not alarm and are not sent for cloud review. Nothing alarms when every box is off.")
+                        Text("VOICE is on by default. People talking is what this listens for. A saved target still has to match before speech alarms. Electronic, animal, mechanical, and instrument stay on so those sounds can still alarm when they match. Unchecked kinds do not alarm and are not sent for cloud review. Nothing alarms when every box is off.")
                             .font(SGTheme.micro)
                             .foregroundStyle(SGTheme.dim)
                             .fixedSize(horizontal: false, vertical: true)
@@ -93,7 +93,7 @@ struct SettingsView: View {
                             .onChange(of: settings.speechLogEnabled) { _, _ in
                                 model.applySpeechLog()
                             }
-                        Text("Also engaged when VOICE is checked under LISTEN FOR (t385u). Keeps every voiced segment even if ASR fails or the target does not match, saves the clip, and syncs audio (empty transcript allowed). With this on, arming does not require a target. Mandarin is recognized first. Another on-device language is used only when the Mandarin model is missing. One pause closes a conversation, and stopping listening stores the open one. Up to \(DialogueSegmenter.maxSpeakers) speakers are kept apart by pitch. Text is stored under LOG → SPEECH. Turn on BACKEND ANALYZE below to upload pending text to client-api for AI review. Alarms still require a target match. Recognition stays on this iPhone.")
+                        Text("On by default. Armed listening keeps recording. Every 15 seconds the slice is saved under LOG → SPEECH and uploaded. You do not stop listening to save it. One speaker and a conversation share that slice. Up to \(DialogueSegmenter.maxSpeakers) speakers are kept apart by pitch. A slice with no speech is skipped. Mandarin is recognized first. Another on-device language is used only when the Mandarin model is missing. Alarms still require a target match. Recognition stays on this iPhone. Uncheck VOICE and turn this off to stop.")
                             .font(SGTheme.micro)
                             .foregroundStyle(SGTheme.dim)
                             .fixedSize(horizontal: false, vertical: true)

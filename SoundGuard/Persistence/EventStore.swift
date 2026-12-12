@@ -56,6 +56,12 @@ final class EventStore {
         try context.save()
     }
 
+    /// Leaves every saved sound in the list and matches none of them.
+    func clearActive() throws {
+        try clearActiveFlags()
+        try context.save()
+    }
+
     func rename(id: UUID, name: String) throws {
         record(id: id)?.name = name
         try context.save()

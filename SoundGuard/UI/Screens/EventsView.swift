@@ -67,7 +67,7 @@ struct EventsView: View {
     private var speechList: some View {
         Group {
             if model.coordinator.speechLogs.isEmpty {
-                empty("NO CONVERSATIONS YET", "Select VOICE under LISTEN FOR (or turn on SPEECH LOG), then arm listening. Every voiced segment is stored and synced even when ASR fails or the target does not match. Empty transcripts show as audio-only with playback.")
+                empty("NO CONVERSATIONS YET", "Arm listening and leave it on. Every 15 seconds a slice is saved here and sent to the backend. You do not tap stop to save. One speaker and a conversation use the same slice. Mandarin is recognized first.")
             } else {
                 ScrollView {
                     VStack(spacing: 12) {

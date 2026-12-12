@@ -23,8 +23,11 @@ enum SoundKind: String, Codable, CaseIterable, Identifiable, Sendable {
     /// Every kind, including voice. Kept for callers that have not applied LISTEN FOR yet.
     static let uploadDefault = Set(allCases)
 
-    /// Monitor default. Voice stays off so talking is ignored until the user checks it.
-    static let listenDefault: Set<SoundKind> = [.electronic, .animal, .mechanical, .instrument]
+    /// Monitor default. People talking is the point: voice is on, and the other kinds stay on so a beep can still alarm.
+    static let listenDefault: Set<SoundKind> = [.voice, .electronic, .animal, .mechanical, .instrument]
+
+    /// Factory string from before voice was included. An untouched phone still has this in sg.listenKinds.
+    static let legacyListenDefaultRaw = "electronic,animal,mechanical,instrument"
 
     static func parse(_ raw: String) -> Set<SoundKind> {
         Set(raw.split(separator: ",").compactMap { SoundKind(rawValue: String($0)) })

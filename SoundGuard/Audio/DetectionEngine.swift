@@ -6,7 +6,7 @@ final class DetectionEngine {
     var referenceDuration: TimeInterval = 0.4
     var templatePartials: [Float] = []
     var templateHarmonicity: Float = 0
-    /// Kinds that may alarm. Empty listens for nothing. Voice is the only way speech can count.
+    /// Kinds that may alarm. Empty listens for nothing. Speech counts only when voice is included. The default includes voice.
     var allowedKinds: Set<SoundKind> = SoundKind.listenDefault
     private var hits = 0
     private var misses = 0

@@ -70,8 +70,10 @@ final class CloudReviewTests: XCTestCase {
         )
         XCTAssertEqual(SoundKindClassifier.classify([tone]), .voice)
         XCTAssertEqual(SoundKindClassifier.classify([tone], allowVoice: false), .electronic)
-        XCTAssertFalse(SoundKind.listenDefault.contains(.voice))
-        XCTAssertEqual(SoundKind.listenDefault.count, 4)
+        XCTAssertTrue(SoundKind.listenDefault.contains(.voice))
+        XCTAssertEqual(SoundKind.listenDefault.count, 5)
+        XCTAssertEqual(SoundKind.legacyListenDefaultRaw, "electronic,animal,mechanical,instrument")
+        XCTAssertNotEqual(SoundKind.serialize(SoundKind.listenDefault), SoundKind.legacyListenDefaultRaw)
         XCTAssertEqual(
             SoundKindClassifier.classify([
                 SoundKindCue(pitchHz: 880, pitchConfidence: 0.9, harmonicity: 0.8, flatness: 0.04, flux: 0.02, fundamentalShare: 0.9, partialCount: 1)

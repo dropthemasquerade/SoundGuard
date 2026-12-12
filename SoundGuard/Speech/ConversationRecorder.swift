@@ -18,24 +18,22 @@ struct ConversationClip: Sendable {
     var endedAt: Date
 }
 
-/// Keeps the armed microphone buffer and closes it after a pause in speech.
+/// While listening stays armed, cuts a slice every 15 seconds. A pause does not save, and ARM STOP is not required.
 struct ConversationRecorder {
     private(set) var enabled = false
     private var samples: [Float] = []
     private var frames: [DialogueFrame] = []
-    private var bufferStart: TimeInterval = 0
-    private var haveBuffer = false
-    private var open = false
-    private var clipStart: TimeInterval = 0
-    private var openedAt = Date.distantPast
-    private var speechAccum = 0.0
-    private var silenceAccum = 0.0
+    /// Absolute sample index of `samples[0]`. Host timestamps are not used to slice audio.
+    private var sampleOrigin = 0
+    private var sampleCursor = 0
+    private var segmentStart = 0
+    private var segmentOpenedAt = Date.distantPast
+    private var anchored = false
 
     static let sampleRate = 16_000.0
-    static let maxSpan = 8.0
+    /// One local row and one upload. One speaker and a dialogue share the same slice.
+    static let segment = 15.0
     static let minSpeech = 0.4
-    static let endSilence = 0.5
-    static let preroll = 0.35
     private static let retain = 48.0
 
     mutating func setEnabled(_ on: Bool) {
@@ -47,95 +45,73 @@ struct ConversationRecorder {
     mutating func reset() {
         samples.removeAll(keepingCapacity: true)
         frames.removeAll(keepingCapacity: true)
-        haveBuffer = false
-        open = false
-        speechAccum = 0
-        silenceAccum = 0
+        sampleOrigin = 0
+        sampleCursor = 0
+        segmentStart = 0
+        anchored = false
     }
 
-    mutating func append(chunk: [Float], frames incoming: [AudioFrameFeatures], streamTime: TimeInterval, now: Date) -> ConversationClip? {
-        guard enabled else { return nil }
-        if !haveBuffer {
-            bufferStart = streamTime
-            haveBuffer = true
-        }
+    mutating func append(chunk: [Float], frames incoming: [AudioFrameFeatures], streamTime: TimeInterval, now: Date) -> [ConversationClip] {
+        guard enabled else { return [] }
+        _ = streamTime
+        let chunkStart = sampleCursor
+        sampleCursor += chunk.count
         samples.append(contentsOf: chunk)
-        trimIfNeeded()
-        var voiced = 0
-        var quiet = 0
-        for frame in incoming {
+        if !anchored {
+            segmentStart = chunkStart
+            segmentOpenedAt = now
+            anchored = true
+        }
+        let hop = Double(AudioDSP.hopLength) / AudioDSP.sampleRate
+        for (offset, frame) in incoming.enumerated() {
             let heard = SpeechCollect.heard(frame)
             frames.append(DialogueFrame(
-                time: frame.timestamp,
+                time: Double(chunkStart) / Self.sampleRate + Double(offset) * hop,
                 energy: Double(frame.energy),
                 pitchHz: Double(frame.pitchHz),
                 pitchConfidence: Double(frame.pitchConfidence),
                 speech: heard
             ))
-            if heard { voiced += 1 } else { quiet += 1 }
         }
-        let hop = Double(AudioDSP.hopLength) / AudioDSP.sampleRate
-        if !open, voiced > 0 {
-            open = true
-            let back = min(Self.preroll, max(0, streamTime - bufferStart))
-            clipStart = max(bufferStart, streamTime - back)
-            openedAt = now.addingTimeInterval(-back)
-            speechAccum = 0
-            silenceAccum = 0
-        }
-        if open {
-            let voicedSpan = Double(voiced) * hop
-            speechAccum += voicedSpan
-            // One stray voiced frame must not postpone the save. A real syllable is longer.
-            if voicedSpan >= 0.02 {
-                silenceAccum = 0
-            } else {
-                let quietSpan = incoming.isEmpty ? Double(chunk.count) / Self.sampleRate : Double(max(quiet, 1)) * hop
-                silenceAccum += quietSpan
+        var clips: [ConversationClip] = []
+        let segmentSamples = Int(Self.segment * Self.sampleRate)
+        while sampleCursor - segmentStart >= segmentSamples {
+            let end = segmentStart + segmentSamples
+            if let clip = slice(from: segmentStart, to: end, startedAt: segmentOpenedAt, endedAt: now) {
+                clips.append(clip)
             }
+            segmentOpenedAt = segmentOpenedAt.addingTimeInterval(Self.segment)
+            segmentStart = end
         }
-        let end = streamTime + Double(chunk.count) / Self.sampleRate
-        let span = end - clipStart
-        let ready = open && speechAccum >= Self.minSpeech && (silenceAccum >= Self.endSilence || span >= Self.maxSpan)
-        guard ready else { return nil }
-        return close(end: end, now: now)
+        trimIfNeeded()
+        return clips
     }
 
-    /// Closes an open conversation when listening stops, without waiting for a pause.
+    /// Saves the unfinished slice when listening does stop. Normal recording does not need this.
     mutating func finish(now: Date) -> ConversationClip? {
-        guard enabled, open else { return nil }
-        let ready = speechAccum >= Self.minSpeech
-        let end = bufferStart + Double(samples.count) / Self.sampleRate
-        guard ready else {
-            open = false
-            speechAccum = 0
-            silenceAccum = 0
-            return nil
-        }
-        return close(end: end, now: now)
+        guard enabled, anchored, sampleCursor > segmentStart else { return nil }
+        let clip = slice(from: segmentStart, to: sampleCursor, startedAt: segmentOpenedAt, endedAt: now)
+        segmentStart = sampleCursor
+        return clip
     }
 
-    private mutating func close(end: TimeInterval, now: Date) -> ConversationClip? {
-        let start = clipStart
-        let startIndex = index(for: start)
-        let endIndex = index(for: end)
-        let slice = endIndex > startIndex ? Array(samples[startIndex..<endIndex]) : []
+    private func slice(from start: Int, to end: Int, startedAt: Date, endedAt: Date) -> ConversationClip? {
+        let startIndex = min(samples.count, max(0, start - sampleOrigin))
+        let endIndex = min(samples.count, max(0, end - sampleOrigin))
+        guard endIndex > startIndex else { return nil }
+        let audio = Array(samples[startIndex..<endIndex])
+        let startTime = Double(start) / Self.sampleRate
+        let endTime = Double(end) / Self.sampleRate
         let kept = frames.compactMap { frame -> DialogueFrame? in
-            guard frame.time >= start - 0.02, frame.time <= end + 0.02 else { return nil }
+            guard frame.time >= startTime - 0.001, frame.time < endTime else { return nil }
             var copy = frame
-            copy.time -= start
+            copy.time -= startTime
             return copy
         }
-        open = false
-        speechAccum = 0
-        silenceAccum = 0
-        guard slice.count >= Int(Self.sampleRate * 0.3) else { return nil }
-        return ConversationClip(samples: slice, frames: kept, startedAt: openedAt, endedAt: now)
-    }
-
-    private func index(for time: TimeInterval) -> Int {
-        let raw = Int(((time - bufferStart) * Self.sampleRate).rounded(.down))
-        return min(samples.count, max(0, raw))
+        let hop = Double(AudioDSP.hopLength) / Self.sampleRate
+        let speechSeconds = Double(kept.filter(\.speech).count) * hop
+        guard speechSeconds >= Self.minSpeech, audio.count >= Int(Self.sampleRate * 0.3) else { return nil }
+        return ConversationClip(samples: audio, frames: kept, startedAt: startedAt, endedAt: endedAt)
     }
 
     private mutating func trimIfNeeded() {
@@ -143,8 +119,9 @@ struct ConversationRecorder {
         guard samples.count > maxCount else { return }
         let drop = samples.count - maxCount
         samples.removeFirst(drop)
-        bufferStart += Double(drop) / Self.sampleRate
-        if open { clipStart = max(clipStart, bufferStart) }
-        frames.removeAll { $0.time < bufferStart - 0.05 }
+        sampleOrigin += drop
+        segmentStart = max(segmentStart, sampleOrigin)
+        let oldest = Double(sampleOrigin) / Self.sampleRate - 0.05
+        frames.removeAll { $0.time < oldest }
     }
 }

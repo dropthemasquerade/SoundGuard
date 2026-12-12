@@ -224,6 +224,20 @@ final class DetectionEngineTests: XCTestCase {
         XCTAssertNil(engine.process(MatchScore(similarity: 0.99, energy: 0.2, timestamp: 1.05, speech: true, kind: .voice)))
     }
 
+    func testDefaultListensToSpeech() {
+        let engine = DetectionEngine(parameters: DetectionParameters(
+            similarityThreshold: 0.7,
+            consecutiveHits: 2,
+            energyRatio: 1,
+            minEnergy: 0.001,
+            cooldown: 0,
+            noiseAdapt: 0.05
+        ))
+        XCTAssertTrue(engine.allowedKinds.contains(.voice))
+        XCTAssertNil(engine.process(MatchScore(similarity: 0.99, energy: 0.2, timestamp: 1, speech: true)))
+        XCTAssertNotNil(engine.process(MatchScore(similarity: 0.99, energy: 0.2, timestamp: 1.05, speech: true)))
+    }
+
     func testSpeechNeverAlarms() {
         let engine = DetectionEngine(parameters: DetectionParameters(
             similarityThreshold: 0.7,
@@ -233,6 +247,7 @@ final class DetectionEngineTests: XCTestCase {
             cooldown: 0,
             noiseAdapt: 0.05
         ))
+        engine.allowedKinds = SoundKind.listenDefault.subtracting([.voice])
         for index in 0..<8 {
             XCTAssertNil(engine.process(MatchScore(
                 similarity: 0.99,
@@ -252,6 +267,7 @@ final class DetectionEngineTests: XCTestCase {
             cooldown: 0,
             noiseAdapt: 0.05
         ))
+        engine.allowedKinds = SoundKind.listenDefault.subtracting([.voice])
         XCTAssertNil(engine.process(MatchScore(similarity: 0.9, energy: 0.05, timestamp: 1)))
         XCTAssertNil(engine.process(MatchScore(similarity: 0.9, energy: 0.05, timestamp: 1.01)))
         XCTAssertNil(engine.process(MatchScore(similarity: 0.99, energy: 0.05, timestamp: 1.02, speech: true)))
@@ -273,6 +289,7 @@ final class DetectionEngineTests: XCTestCase {
 
     func testSingleModeIgnoresSpeech() {
         let engine = singleEngine()
+        engine.allowedKinds = SoundKind.listenDefault.subtracting([.voice])
         XCTAssertNil(feed(engine, similarity: 0.1, from: 0, to: 4.0, step: 0.05))
         XCTAssertNil(feed(engine, similarity: 0.96, speech: true, from: 4.05, to: 4.40, step: 0.02))
         XCTAssertNil(feed(engine, similarity: 0.1, from: 4.42, to: 8.0, step: 0.05))
@@ -280,6 +297,7 @@ final class DetectionEngineTests: XCTestCase {
 
     func testHarmonicModeIgnoresSpeech() {
         let engine = harmonicEngine()
+        engine.allowedKinds = SoundKind.listenDefault.subtracting([.voice])
         XCTAssertNil(feed(engine, similarity: 0.2, harmonicity: 0.05, partials: noisePartials, from: 0, to: 4.0, step: 0.05))
         XCTAssertNil(feed(
             engine,

@@ -139,6 +139,16 @@ final class AppModel {
         refresh()
     }
 
+    /// Turns specific-target matching on for one saved sound, or off for every saved sound.
+    func setTargetMatching(_ sound: ReferenceSound, enabled: Bool) {
+        if enabled {
+            try? events.setActive(id: sound.id)
+        } else if sound.isActive {
+            try? events.clearActive()
+        }
+        refresh()
+    }
+
     func rename(_ sound: ReferenceSound, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }

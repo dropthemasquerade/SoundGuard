@@ -97,7 +97,7 @@ See Swift sources. Contract summary:
 - `ReferenceAudioService` records/imports, writes Documents/References, builds `ReferenceTemplate`.
 - `AudioFeatureExtractor.append` → `[AudioFrameFeatures]` (MFCC 13, energy).
 - `SoundMatcher.score` → cosine similarity in `[0, 1]`.
-- `DetectionEngine.process` → optional `DetectionResult` once, then latched. SYS → LISTEN FOR drops kinds that are off. Voice stays off unless checked, which is the only way speech can alarm. The saved target still has to match.
+- `DetectionEngine.process` → optional `DetectionResult` once, then latched. SYS → LISTEN FOR drops kinds that are off. Voice is on by default, which is how speech can alarm. The saved target still has to match. Unchecking voice blocks speech again.
 - `MonitoringCoordinator` is the only object that mutates `AppPhase`.
 - `AlarmManager.start` is idempotent; `stop` is idempotent.
 - `EventStore` / `SettingsStore` are the persistence façades.
@@ -150,7 +150,7 @@ v1 ships 1–3.
 
 ## 11. Cloud review
 
-A strong local match still alarms immediately when SYS → LISTEN FOR allows that kind, and a cloud result never clears an alarm that already started. Voice is off by default. The same checked set decides which near misses may be uploaded.
+A strong local match still alarms immediately when SYS → LISTEN FOR allows that kind, and a cloud result never clears an alarm that already started. Voice is on by default, together with electronic, animal, mechanical, and instrument. The same checked set decides which near misses may be uploaded.
 
 Near misses (similarity at least 0.50, or 0.62 when the frame was vetoed as speech, and energy at least 0.0008) are labeled on the phone as voice, electronic, animal, mechanical, or instrument. Only kinds checked under LISTEN FOR are coalesced, compressed as zlib WAV, and posted to the review server. Unchecked kinds are dropped before upload and do not fail open. The phone does not talk to the file server or the AI gateway.
 
@@ -165,7 +165,7 @@ The armed app polls `GET /v1/reviews`. Disarm drops clips that have not alarmed.
 
 ## 12. Speech log
 
-SYS → SPEECH LOG is off until the user turns it on. While it is on, arming does not require a saved target, and every voice is collected, including speech that does not match the target. A short pause after speech closes a clip, and a clip also closes after 8 seconds. The log shows the row immediately, then fills in the words. Stopping listening stores the open clip. The on-device speech recognizer turns it into text, trying Mandarin (zh-CN) first and another installed language only when that model is missing. Audio is not sent to Apple. The alarm veto is unchanged, so collected speech does not alarm unless it matches a saved target. Pitch splits the clip into at most 4 speakers, so two or more voices can be kept apart and a further voice joins the nearest. The text is stored at Documents/SpeechLogs/entries.json and dialogue.log. Each entry's uploadState starts as `pending`. When SYS → SPEECH LOG → BACKEND ANALYZE is on, pending entries are posted to client-api `/v1/hlj/client/soundguard/text`, which calls ai-gateway `/rpc/soundguard/analyze`. A hit returns in the upload response and can also be polled from `/soundguard/alerts`; the phone raises a local high-priority alarm. APNs is optional when server keys exist. Alarms and the speech veto are unchanged.
+People talking is the default. SYS → LISTEN FOR includes voice unless the user unchecks it, and SYS → SPEECH LOG → SAVE CONVERSATIONS and BACKEND ANALYZE both start on. An untouched phone that still has the old four-kind listen string is moved to this default. Arming does not require a saved target while voice capture is on, and every voice is collected, including speech that does not match the target. Listening stays armed. Every 15 seconds the slice is saved locally and uploaded; a pause does not close it and ARM STOP is not required. A slice with no speech is skipped. Stopping listening still saves the unfinished slice. The log shows the row immediately, then fills in the words. The on-device speech recognizer turns it into text, trying Mandarin (zh-CN) first and another installed language only when that model is missing. Audio is not sent to Apple. Collected speech does not alarm unless it matches a saved target and voice is still checked. Pitch splits the clip into at most 4 speakers, so two or more voices can be kept apart and a further voice joins the nearest. The text is stored at Documents/SpeechLogs/entries.json and dialogue.log. After transcription, uploadState becomes `pending` and the clip is posted to client-api. A hit can raise a local alarm. Speech veto thresholds are unchanged.
 
 ## 13. Launch reliability
 

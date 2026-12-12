@@ -10,6 +10,8 @@ final class MonitoringCoordinator {
     private(set) var liveLevel: Float = 0
     private(set) var liveConfidence: Float = 0
     private(set) var hearingVoice = false
+    /// Rough live label for the monitor. It is a hint, not an alarm decision.
+    private(set) var heardKind: SoundKind?
     private(set) var activeAlarm: AlarmSnapshot?
     private(set) var lastError: String?
     private(set) var hasActiveTarget = false
@@ -78,19 +80,21 @@ final class MonitoringCoordinator {
         }
         let pipeline = matching
         capture.onSamples = { [weak self] samples, time in
-            pipeline.process(samples: samples, time: time) { result, level, confidence, clip, voice, review, conversation in
+            pipeline.process(samples: samples, time: time) { result, level, confidence, clip, voice, heard, review, clips in
                 Task { @MainActor in
                     guard let coordinator = self else { return }
                     coordinator.liveLevel = level
                     if coordinator.suppressDetection {
                         coordinator.liveConfidence = 0
                         coordinator.hearingVoice = false
+                        coordinator.heardKind = nil
                         return
                     }
                     coordinator.liveConfidence = confidence
                     coordinator.hearingVoice = voice
-                    if let conversation {
-                        coordinator.ingestConversation(conversation)
+                    coordinator.heardKind = heard
+                    for clip in clips {
+                        coordinator.ingestConversation(clip)
                     }
                     if let result {
                         coordinator.handleDetection(result, clip: clip ?? [])
@@ -194,9 +198,7 @@ final class MonitoringCoordinator {
     }
 
     private func ingestConversation(_ clip: ConversationClip) {
-        // t385u: when 人声 is selected (or SPEECH LOG is on), every voiced segment is kept
-        // regardless of target match and regardless of ASR success.
-        guard recordsVoiceSpeech else { return }
+        // Armed listening always keeps voiced segments, including speech that misses the target.
         guard !clip.samples.isEmpty else { return }
         let generation = speechGeneration
         let entryID = UUID()
@@ -630,6 +632,7 @@ final class MonitoringCoordinator {
             liveLevel = 0
             liveConfidence = 0
             hearingVoice = false
+            heardKind = nil
             if machine.state.phase == .idle || machine.state.phase == .permissionDenied {
                 cloud.cancel()
                 standby.stop()
@@ -640,6 +643,7 @@ final class MonitoringCoordinator {
             liveLevel = 0
             liveConfidence = 0
             hearingVoice = false
+            heardKind = nil
             // Stay on playAndRecord. A later switch back from `.playback` while locked
             // is rejected with OSStatus !int.
             try? session.configureForMonitoring()
@@ -721,6 +725,9 @@ final class MonitoringCoordinator {
         try session.configureForMonitoring()
         matching.resetSession()
         matching.discardRecentAudio()
+        // Queue after the resets so this session records speech even when SAVE CONVERSATIONS was off.
+        matching.setSpeechLog(enabled: true)
+        DialogueTranscriber.requestAccess()
         if reload {
             // Kick async reload; matching already has the last target if any.
             reloadTarget()
@@ -979,18 +986,19 @@ final class MatchingPipeline: @unchecked Sendable {
         }
     }
 
-    func process(samples: [Float], time: TimeInterval, completion: @escaping (DetectionResult?, Float, Float, [Float]?, Bool, ReviewWindow?, ConversationClip?) -> Void) {
+    func process(samples: [Float], time: TimeInterval, completion: @escaping (DetectionResult?, Float, Float, [Float]?, Bool, SoundKind?, ReviewWindow?, [ConversationClip]) -> Void) {
         queue.async { [self] in
             recent.append(contentsOf: samples)
             if recent.count > recentLimit {
                 recent.removeFirst(recent.count - recentLimit)
             }
             let frames = extractor.append(samples, streamTime: time)
-            let conversation = conversations.append(chunk: samples, frames: frames, streamTime: time, now: Date())
+            let clips = conversations.append(chunk: samples, frames: frames, streamTime: time, now: Date())
             var result: DetectionResult?
             var confidence: Float = 0
             var energy: Float = PCMConvert.rms(samples)
             var voice = false
+            var heard: SoundKind?
             for frame in frames {
                 let score = matcher.score(frame: frame)
                 let shown = listenMode == .harmonic ? max(score.similarity, score.partialMatch) : score.similarity
@@ -998,6 +1006,9 @@ final class MatchingPipeline: @unchecked Sendable {
                 energy = max(energy, score.energy)
                 if score.speech { voice = true }
                 let gated = labeled(score, frame: frame)
+                if frame.energy >= 0.0006, let kind = gated.kind {
+                    heard = kind
+                }
                 if result == nil {
                     result = detection.process(gated)
                 }
@@ -1026,6 +1037,8 @@ final class MatchingPipeline: @unchecked Sendable {
                 }
             }
             lastLevel = energy
+            if voice { heard = .voice }
+            if energy < 0.0006, !voice { heard = nil }
             let clip: [Float]? = result == nil ? nil : recent
             var review: ReviewWindow?
             if result != nil {
@@ -1043,7 +1056,7 @@ final class MatchingPipeline: @unchecked Sendable {
                 lastReviewEmit = time
                 closeReview()
             }
-            completion(result, min(1, energy * 8), confidence, clip, voice, review, conversation)
+            completion(result, min(1, energy * 8), confidence, clip, voice, heard, review, clips)
         }
     }
 }
